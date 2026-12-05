@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-05
+
+0.11.0 through 0.16.0 did not compile on Xcode 16.4, the oldest toolchain the package claims to
+support. This release builds there again, lets the package resolve alongside apps whose other
+macro packages use a newer swift-syntax, and sends a `@Guide` to the model as the text it says.
+
+### Fixed
+
+- **The package builds on Xcode 16.4 again.** Swift 6.1's SDK does not declare `CIContext`
+  `Sendable`, so the shared context that page sharpening added in 0.11.0 failed strict
+  concurrency checking, and every release from 0.11.0 to 0.16.0 failed to compile with the
+  toolchain the README names. Newer Xcodes were not affected. CI now builds on Xcode 16.4 and on
+  a current Xcode, so a release can no longer break one end of the range unseen.
+
+- **A `@Guide` reaches the model as the text it says.** `@Extractable` copied a guide's source
+  text into the schema and escaped it again, so an escape sequence arrived in its escaped form:
+  `@Guide("Say \"hi\"")` told the model `Say \"hi\"`, with the backslashes, and `\t` or
+  `\u{00E9}` arrived as the characters that spell them. The macro now takes the value the literal
+  stands for, so the model reads `Say "hi"`, a tab and `é`. A guide with no escapes, which is
+  nearly all of them, produces the same schema as before; one with escapes gets a different
+  description, and so may get different answers.
+
+### Changed
+
+- **swift-syntax may be any version from 600.0.0 up to, but not including, 700.0.0.** It was
+  `from: "600.0.0"`, which allows only 600.x because swift-syntax takes a new major version with
+  each compiler. An app that already used a macro package on swift-syntax 601 or later could not
+  add swift-extract at all.
+
+- **AnyLanguageModel can now resolve past 0.8.0.** The swift-syntax cap was also what held it
+  there, since its later releases require swift-syntax 602. The requirement itself is unchanged,
+  `from: "0.8.0"`, so a fresh resolve now picks the newest 0.x release your toolchain can build:
+  0.16.x on Swift 6.3 or later, and an earlier one on Swift 6.1 and 6.2, since AnyLanguageModel
+  0.15 and later need Swift 6.3. The test suite passes on 0.8.0 and on 0.16.0. Their own changes come along, such as MLX moving to mlx-swift-lm 3 and MLX
+  honoring sampling options; see [AnyLanguageModel's releases](https://github.com/huggingface/AnyLanguageModel/releases).
+  To stay on 0.8.0, require `exact: "0.8.0"` in your own package. Apps that follow the README's
+  advice to declare mlx-swift-lm 2.x for the MLX trait stay on 0.8.x; that is unchanged.
+
 ## [0.16.0] — 2026-09-27
 
 Under `TextLayerPolicy.auto` a well-read Chinese, Japanese or Korean page was thrown away for

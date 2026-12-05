@@ -26,7 +26,7 @@ let package = Package(
     name: "MyApp",
     platforms: [.iOS(.v17), .macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/asaptf/swift-extract.git", from: "0.1.0")
+        .package(url: "https://github.com/asaptf/swift-extract.git", from: "0.17.0")
     ],
     targets: [
         .executableTarget(

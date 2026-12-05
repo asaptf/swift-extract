@@ -182,7 +182,7 @@ ID recognition is a first-class use case, with caveats worth stating plainly:
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/asaptf/swift-extract.git", from: "0.1.0")
+    .package(url: "https://github.com/asaptf/swift-extract.git", from: "0.17.0")
 ]
 ```
 
@@ -320,7 +320,7 @@ Default build is **lightweight**: text + PDFKit + Vision OCR + cloud/Apple backe
 ```swift
 .package(
     url: "https://github.com/asaptf/swift-extract.git",
-    from: "0.1.0",
+    from: "0.17.0",
     traits: ["MLX"]
 )
 ```
@@ -333,7 +333,7 @@ If enabling traits fails with *“exhausted attempts to resolve the dependencies
 dependencies: [
     .package(
         url: "https://github.com/asaptf/swift-extract.git",
-        from: "0.1.0",
+        from: "0.17.0",
         traits: ["MLX", "CoreML", "Llama"]
     ),
     .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "2.25.5"),       // MLX
