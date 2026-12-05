@@ -153,14 +153,10 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         return nil
     }
 
-    private static func stringLiteralValue(_ literal: StringLiteralExprSyntax) -> String {
-        var result = ""
-        for segment in literal.segments {
-            if let s = segment.as(StringSegmentSyntax.self) {
-                result += s.content.text
-            }
-        }
-        return result
+    /// The text the literal means: escapes decoded, a multi-line literal's indentation gone.
+    /// `nil` for an interpolated literal, which `@Guide` diagnoses on its own.
+    private static func stringLiteralValue(_ literal: StringLiteralExprSyntax) -> String? {
+        literal.representedLiteralValue
     }
 
     private static func unwrapOptional(_ type: TypeSyntax) -> (Bool, TypeSyntax) {
@@ -264,11 +260,10 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         return type.trimmedDescription
     }
 
-    private static func escapeString(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
+    /// `value` as Swift source for a string literal, quotes included, so the expansion means
+    /// exactly the text the guide meant.
+    private static func literal(_ value: String) -> String {
+        StringLiteralExprSyntax(content: value).trimmedDescription
     }
 
     // MARK: - Schema expressions
@@ -277,7 +272,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         let expr = schemaExpressionForType(prop.baseTypeSyntax, guide: prop.guide)
         if prop.isOptional {
             if let guide = prop.guide {
-                return "\(expr).optional(description: \"\(escapeString(guide))\")"
+                return "\(expr).optional(description: \(literal(guide)))"
             }
             return "\(expr).optional()"
         }
@@ -288,7 +283,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         if let array = type.as(ArrayTypeSyntax.self) {
             let item = schemaExpressionForType(array.element, guide: nil)
             if let guide {
-                return ".array(items: \(item), description: \"\(escapeString(guide))\")"
+                return ".array(items: \(item), description: \(literal(guide)))"
             }
             return ".array(items: \(item))"
         }
@@ -299,7 +294,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
             let elementType = TypeSyntax(stringLiteral: generic.argument.trimmedDescription)
             let item = schemaExpressionForType(elementType, guide: nil)
             if let guide {
-                return ".array(items: \(item), description: \"\(escapeString(guide))\")"
+                return ".array(items: \(item), description: \(literal(guide)))"
             }
             return ".array(items: \(item))"
         }
@@ -307,22 +302,22 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         let name = baseTypeName(type)
         switch name {
         case "String":
-            return guide.map { ".string(description: \"\(escapeString($0))\")" } ?? ".string()"
+            return guide.map { ".string(description: \(literal($0)))" } ?? ".string()"
         case "Bool":
-            return guide.map { ".boolean(description: \"\(escapeString($0))\")" } ?? ".boolean()"
+            return guide.map { ".boolean(description: \(literal($0)))" } ?? ".boolean()"
         case "Int", "Int8", "Int16", "Int32", "Int64",
             "UInt", "UInt8", "UInt16", "UInt32", "UInt64":
-            return guide.map { ".integer(description: \"\(escapeString($0))\")" } ?? ".integer()"
+            return guide.map { ".integer(description: \(literal($0)))" } ?? ".integer()"
         case "Float", "Double", "Decimal", "CGFloat":
-            return guide.map { ".number(description: \"\(escapeString($0))\")" } ?? ".number()"
+            return guide.map { ".number(description: \(literal($0)))" } ?? ".number()"
         case "Date":
             if let guide {
-                return ".string(description: \"\(escapeString(guide))\", format: \"date-time\")"
+                return ".string(description: \(literal(guide)), format: \"date-time\")"
             }
             return ".string(format: \"date-time\")"
         case "URL":
             if let guide {
-                return ".string(description: \"\(escapeString(guide))\", format: \"uri\")"
+                return ".string(description: \(literal(guide)), format: \"uri\")"
             }
             return ".string(format: \"uri\")"
         default:
@@ -332,7 +327,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
                 return """
                     {
                         var s = \(typeName).extractionSchema
-                        s.description = "\(escapeString(guide))"
+                        s.description = \(literal(guide))
                         return s
                     }()
                     """
