@@ -65,7 +65,7 @@ let session = ExtractionSession(model: model)
 ```swift
 .package(
     url: "https://github.com/asaptf/swift-extract.git",
-    from: "0.1.0",
+    from: "0.17.0",
     traits: ["MLX"]
 )
 ```

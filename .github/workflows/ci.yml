@@ -8,19 +8,35 @@ on:
 
 jobs:
   build-test:
-    name: Build & Test
-    runs-on: macos-15
+    name: Build & Test (Xcode ${{ matrix.xcode }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest toolchain the package supports (swift-tools-version 6.1). SwiftPM
+          # resolves the newest dependencies this toolchain can still build.
+          - runner: macos-15
+            xcode: "16.4"
+            lint: true
+          # A current toolchain, which resolves newer AnyLanguageModel and swift-syntax.
+          - runner: macos-26
+            xcode: "26.6"
+            lint: false
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+        run: sudo xcode-select -s /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
 
       - name: Swift version
         run: swift --version
 
       - name: Build
         run: swift build -v
+
+      - name: Resolved dependencies
+        run: swift package show-dependencies
 
       - name: Test (offline)
         timeout-minutes: 10
@@ -41,6 +57,7 @@ jobs:
           python3 -c "import json; a=json.load(open('/tmp/cli1.json')); b=json.load(open('/tmp/cli2.json')); assert a==b; assert a['vendor']=='Acme Supplies Co.'"
 
       - name: Install swift-format
+        if: matrix.lint
         run: |
           if command -v swift-format >/dev/null 2>&1; then
             echo "swift-format already installed: $(swift-format --version || true)"
@@ -51,6 +68,7 @@ jobs:
           fi
 
       - name: swift-format lint
+        if: matrix.lint
         run: |
           set -euo pipefail
           if command -v swift-format >/dev/null 2>&1; then

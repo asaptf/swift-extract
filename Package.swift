@@ -43,7 +43,7 @@ let package = Package(
                 .trait(name: "Llama", condition: .when(traits: ["Llama"])),
             ]
         ),
-        .package(url: "https://github.com/swiftlang/swift-syntax", from: "600.0.0"),
+        .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"700.0.0"),
     ],
     targets: [
         .macro(

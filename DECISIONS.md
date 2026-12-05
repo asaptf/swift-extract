@@ -20,7 +20,18 @@ product brief. Read it before changing public API shape.
 - **SPM trait graph bug** (swiftlang/swift-package-manager#9286 /
   AnyLanguageModel#135): documented in the README. Consumers who enable traits
   must also declare the underlying packages explicitly.
-- **Macros**: `swift-syntax` only, via a `.macro` target.
+- **Macros**: `swift-syntax` only, via a `.macro` target. It is required as
+  `"600.0.0"..<"700.0.0"`, not `from: "600.0.0"`: swift-syntax bumps its major
+  version with every compiler, so `from:` capped the graph at 600.x. That locked
+  AnyLanguageModel at 0.8.0, whose successors need 602, and refused any app that
+  had another macro package on a newer swift-syntax (0.17.0). The macro target
+  uses no Foundation, so it builds the same way against every version in that
+  range.
+- **CI builds on both ends of the range** (0.17.0): Xcode 16.4, the oldest
+  toolchain the tools-version admits, and a current Xcode. Each resolves
+  different dependency versions, since AnyLanguageModel 0.15+ needs Swift 6.3.
+  0.11.0–0.16.0 shipped not compiling on Xcode 16.4, because CI went red and the
+  releases went out anyway.
 - No CocoaPods, no Xcode project for the library; the demo app is a multiplatform
   SwiftUI package product under `Examples/`.
 
