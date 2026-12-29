@@ -497,7 +497,10 @@ public enum Extract {
                 // (`{}`) so a single empty chunk cannot fail the whole multi-chunk run.
                 let json = try PartialJSONValidator.validate(
                     raw,
-                    expectedRoot: schema.type,
+                    schema: schema,
+                    locale: options.locale,
+                    // As ``SchemaCoercer`` reads them.
+                    untypedItems: T.self == JSONValue.self ? .string() : nil,
                     emptyContributionOnNullOrNonObject: true
                 )
                 return (json, attempt + 1)
@@ -860,19 +863,16 @@ public enum Extract {
 private enum PartialJSONValidator {
     static func validate(
         _ raw: String,
-        expectedRoot: ExtractionSchema.SchemaType,
+        schema: ExtractionSchema,
+        locale: Locale?,
+        untypedItems: ExtractionSchema?,
         emptyContributionOnNullOrNonObject: Bool = false
     ) throws -> String {
-        let cleaned = JSONFenceStripper.strip(raw, expectedRoot: expectedRoot)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: [], debugDescription: "Partial JSON is not valid UTF-8")
-            )
-        }
-        let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        if expectedRoot == .object {
-            if value is [String: Any] {
-                return cleaned
+        let cleaned = JSONFenceStripper.strip(raw, expectedRoot: schema.type)
+        let json = try WrittenJSON(validating: cleaned)
+        if schema.type == .object {
+            if case .object = json {
+                return try json.typed(by: schema, locale: locale, untypedItems: untypedItems).text
             }
             if emptyContributionOnNullOrNonObject {
                 // Bare null / array / scalar: not a usable partial object.

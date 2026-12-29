@@ -264,6 +264,20 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         return false
     }
 
+    /// Whether `type` is a primitive, or an array of primitives at any depth.
+    private static func isPrimitive(_ type: TypeSyntax) -> Bool {
+        if let array = type.as(ArrayTypeSyntax.self) {
+            return isPrimitive(array.element)
+        }
+        if let ident = type.as(IdentifierTypeSyntax.self),
+            ident.name.text == "Array",
+            let generic = ident.genericArgumentClause?.arguments.first
+        {
+            return isPrimitive(TypeSyntax(stringLiteral: generic.argument.trimmedDescription))
+        }
+        return supportedPrimitives.contains(baseTypeName(type))
+    }
+
     private static func baseTypeName(_ type: TypeSyntax) -> String {
         if let ident = type.as(IdentifierTypeSyntax.self) {
             return ident.name.text
@@ -442,17 +456,6 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         let baseName = baseTypeName(base)
         let optional = prop.isOptional
 
-        if base.is(ArrayTypeSyntax.self)
-            || (base.as(IdentifierTypeSyntax.self)?.name.text == "Array")
-        {
-            if optional {
-                return
-                    "self.\(name) = try container.decodeIfPresent(\(base.trimmedDescription).self, forKey: \(key))"
-            }
-            return
-                "self.\(name) = try container.decode(\(base.trimmedDescription).self, forKey: \(key))"
-        }
-
         switch baseName {
         case "String":
             return optional
@@ -475,12 +478,9 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
                 ? "self.\(name) = try container.decodeLenientBoolIfPresent(forKey: \(key))"
                 : "self.\(name) = try container.decodeLenientBool(forKey: \(key))"
         default:
-            if optional {
-                return
-                    "self.\(name) = try container.decodeIfPresent(\(base.trimmedDescription).self, forKey: \(key))"
-            }
+            let decode = isPrimitive(base) ? "decodeLenient" : "decode"
             return
-                "self.\(name) = try container.decode(\(base.trimmedDescription).self, forKey: \(key))"
+                "self.\(name) = try container.\(decode)\(optional ? "IfPresent" : "")(\(base.trimmedDescription).self, forKey: \(key))"
         }
     }
 
@@ -537,7 +537,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         lines.append("")
         lines.append("    public init(from decoder: Decoder) throws {")
         lines.append("        let container = try decoder.container(keyedBy: CodingKeys.self)")
-        if properties.contains(where: { needsLenientDecimal($0) }) {
+        if properties.contains(where: { baseTypeName($0.baseTypeSyntax) == "Decimal" }) {
             lines.append(
                 "        let extractionLocale = decoder.userInfo[.swiftExtractLocale] as? Locale"
             )
@@ -548,20 +548,6 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         lines.append("    }")
         lines.append("}")
         return DeclSyntax(stringLiteral: lines.joined(separator: "\n"))
-    }
-
-    /// Whether this property's partial decode needs the extraction locale (Decimal).
-    private static func needsLenientDecimal(_ prop: PropertyInfo) -> Bool {
-        if baseTypeName(prop.baseTypeSyntax) == "Decimal" {
-            return true
-        }
-        // Arrays of Decimal are uncommon but possible.
-        if let array = prop.baseTypeSyntax.as(ArrayTypeSyntax.self),
-            baseTypeName(array.element) == "Decimal"
-        {
-            return true
-        }
-        return false
     }
 
     /// Type of the stored property on `Partial` (always optional at the top level).
@@ -599,15 +585,6 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         let base = prop.baseTypeSyntax
         let baseName = baseTypeName(base)
 
-        // Arrays: decode the partial array type if present.
-        if base.is(ArrayTypeSyntax.self)
-            || (base.as(IdentifierTypeSyntax.self)?.name.text == "Array")
-        {
-            let arrayPartial = partialElementType(base)
-            return
-                "self.\(name) = try container.decodeIfPresent(\(arrayPartial).self, forKey: \(key))"
-        }
-
         switch baseName {
         case "String":
             return "self.\(name) = try container.decodeLenientStringIfPresent(forKey: \(key))"
@@ -620,16 +597,11 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
             return "self.\(name) = try container.decodeLenientURLIfPresent(forKey: \(key))"
         case "Bool":
             return "self.\(name) = try container.decodeLenientBoolIfPresent(forKey: \(key))"
-        case "Int", "Int8", "Int16", "Int32", "Int64",
-            "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
-            "Float", "Double", "CGFloat":
-            return
-                "self.\(name) = try container.decodeIfPresent(\(base.trimmedDescription).self, forKey: \(key))"
         default:
-            // Nested Partial or string-enum Partial (== Self).
-            let partialType = partialElementType(base)
+            // A number, a nested Partial, a string-enum Partial (== Self), or an array of any.
+            let decode = isPrimitive(base) ? "decodeLenientIfPresent" : "decodeIfPresent"
             return
-                "self.\(name) = try container.decodeIfPresent(\(partialType).self, forKey: \(key))"
+                "self.\(name) = try container.\(decode)(\(partialElementType(base)).self, forKey: \(key))"
         }
     }
 }

@@ -25,6 +25,7 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
   `2 x 4.50` was 24.5, `3 12.50` was 312.50 and `12/2024` was 122024, their digits run together. The
   first two are now 500 and 100; digits that are not one number are refused, so the model is asked
   again. A space joins digits only before a group of three, as in `1 250`.
+- **`"1.23e-127"` is refused.** It was read as 1.23e+129.
 - **`CHF 100.-` and `5,-` are positive.** The dash stands for cents that are not there; it was
   read as a minus.
 - **`(12.50` is refused and `(12.50) EUR` is negative.** Both were 12.50. `12.50EUR` was refused
@@ -62,6 +63,8 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
 
 - **The merge keeps numbers digit for digit.** An integer past 2^53 or a long decimal came out with
   other last digits, and one number beyond `Decimal`, such as `1e200`, emptied the whole result.
+  A fraction of 16 digits or more was rounded to a `Double`: 99999999999999.99 became
+  99999999999999.98.
 - **A nested field keeps its grounding,** so a worse value from a later chunk no longer replaces
   it. A conflict that a better grounded value settles is no longer reported.
 
@@ -74,6 +77,9 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
   is on.
 - **An empty stream throws `emptyModelResponse`,** as a plain extraction does.
 - **A dynamic extraction answered with `null` is repaired,** not returned.
+- **A dynamic extraction keeps the digits of a number.** In a string field `2024.10` became
+  `"2024.1"` and `1.0` became `"1"`, and a long amount was rounded as in the merge. A number with an
+  exponent is refused in a string field, since that leaves digits out.
 
 **Evidence**
 
@@ -83,6 +89,7 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
   therefore reported `reformatted`, and a number's box is no longer that of a longer number.
 - **A value that runs over a page break is found,** and a dynamic `date` field that was reformatted
   is no longer reported absent.
+- **A long amount is found on the page.** 99999999999999.99 was looked for as 99999999999999.98.
 - **`isApproximatelyEqual` is false for `Decimal.nan`,** which equalled everything.
 - **A minus set apart from its amount in a table cell is kept.** `- 12.50` lost it as a bullet.
 - **MRZ:** an unknown birth year (`<<0315`) is no longer read as 2000. A passport without a personal
@@ -97,6 +104,17 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
 
 ### Changed
 
+- **An `@Extractable` field takes a number written as a string, and a string written as a number.**
+  `"invoiceNumber": 12345` for a `String`, or `"quantity": "2"` for an `Int` or a `Double`, cost a
+  repair attempt though the answer was right. Both are read now, in arrays of primitives and in
+  streamed partials too, and `[Decimal]` and `[Bool]` take what a single field of the type does.
+  - A number becomes a string with the digits the model wrote, `2024.10` and 17-digit document
+    numbers included. One with an exponent is refused, since that leaves digits out.
+  - A string becomes a number by the rules for `Decimal`, in the document's locale. An integer field
+    refuses one that is not whole or does not fit.
+  - Strings in an array are trimmed, as single ones were.
+  - In a long document each chunk's answer gets the types of the schema before the merge, so `"2"`
+    and `2` are one value there, and a quoted number is weighed as a number.
 - **Boxes of a `/Rotate` page's text layer are in the frame the page is displayed in,** as its OCR
   boxes always were. Code that turned them itself should stop.
 - **Boxes of a photo with an EXIF orientation are in the upright picture,** not in the stored one.

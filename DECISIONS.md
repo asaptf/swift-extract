@@ -576,6 +576,11 @@ refused one costs a repair attempt.
 - **Digits join only across what groups one number:** `.` and `,`, a space or an apostrophe before
   exactly three digits, and the invisible marks PDF text carries. Anything else between two digits
   means two numbers. The document's text is searched for evidence by the same rule.
+- **A number becomes a string only with the digits the JSON has.** `JSONDecoder` hands over
+  `2024.10` as 2024.1 and `1.0` as 1, so the digits are taken from the text, at the field's own
+  place in it: by value, a field could get those of an equal number elsewhere. An exponent leaves
+  digits out and is refused. The merge of chunks writes numbers anew, so each chunk's answer is
+  given the types of the schema before it.
 - **A two-digit year is not guessed in a locale with another calendar.** `67` in Thailand is 1967
   or 2567, and nothing in the string says which.
 
