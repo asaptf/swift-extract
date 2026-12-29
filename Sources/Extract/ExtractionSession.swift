@@ -32,12 +32,21 @@ public struct ExtractionSession: Sendable {
         settings: GenerationSettings,
         schema: ExtractionSchema?
     ) async throws -> String {
+        // Checked on both sides: a cancelled extraction must not start another request, and an
+        // engine that ignores cancellation must not have its answer decoded and repaired.
+        try Task.checkCancellation()
         let raw = try await backend.generate(
             system: system,
             user: user,
             settings: settings,
             schema: schema
         )
+        try Task.checkCancellation()
+        return try Self.nonEmpty(raw, settings: settings)
+    }
+
+    /// `raw`, unless the model said nothing at all.
+    static func nonEmpty(_ raw: String, settings: GenerationSettings) throws -> String {
         // A model that answered nothing is not a model that answered badly. Passing the empty
         // string on makes the decoder complain that the data is not in the right format, which
         // sends the reader looking at the schema instead of at the two things that actually
@@ -66,24 +75,31 @@ public struct ExtractionSession: Sendable {
         guard backend.readsImages else {
             throw ExtractionError.cannotReadImages
         }
+        try Task.checkCancellation()
         let raw = try await backend.generate(
             system: system, user: user, images: images, settings: settings, schema: schema)
-        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ExtractionError.emptyModelResponse(cap: settings.maximumResponseTokens)
-        }
-        return raw
+        try Task.checkCancellation()
+        return try Self.nonEmpty(raw, settings: settings)
     }
 
     /// Stream cumulative model text. Each element is the full text so far (not a delta).
+    ///
+    /// Refuses pages the backend cannot see, exactly as ``generate(system:user:images:settings:schema:)``
+    /// does.
     func streamGenerate(
         system: String,
         user: String,
+        images: [PageImage] = [],
         settings: GenerationSettings,
         schema: ExtractionSchema?
-    ) -> AsyncThrowingStream<String, Error> {
-        backend.streamGenerate(
+    ) throws -> AsyncThrowingStream<String, Error> {
+        guard images.isEmpty || backend.readsImages else {
+            throw ExtractionError.cannotReadImages
+        }
+        return backend.streamGenerate(
             system: system,
             user: user,
+            images: images,
             settings: settings,
             schema: schema
         )
@@ -145,6 +161,16 @@ package protocol ExtractionGenerating: Sendable {
         settings: GenerationSettings,
         schema: ExtractionSchema?
     ) -> AsyncThrowingStream<String, Error>
+
+    /// Stream with page images attached. The default asks once and yields the whole answer, so
+    /// an engine that can see but not stream still sees the page.
+    func streamGenerate(
+        system: String,
+        user: String,
+        images: [PageImage],
+        settings: GenerationSettings,
+        schema: ExtractionSchema?
+    ) -> AsyncThrowingStream<String, Error>
 }
 
 extension ExtractionGenerating {
@@ -168,16 +194,34 @@ extension ExtractionGenerating {
         settings: GenerationSettings,
         schema: ExtractionSchema?
     ) -> AsyncThrowingStream<String, Error> {
+        yieldOnce {
+            try await generate(system: system, user: user, settings: settings, schema: schema)
+        }
+    }
+
+    package func streamGenerate(
+        system: String,
+        user: String,
+        images: [PageImage],
+        settings: GenerationSettings,
+        schema: ExtractionSchema?
+    ) -> AsyncThrowingStream<String, Error> {
+        guard !images.isEmpty else {
+            return streamGenerate(system: system, user: user, settings: settings, schema: schema)
+        }
+        return yieldOnce {
+            try await generate(
+                system: system, user: user, images: images, settings: settings, schema: schema)
+        }
+    }
+
+    private func yieldOnce(
+        _ generate: @escaping @Sendable () async throws -> String
+    ) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let text = try await generate(
-                        system: system,
-                        user: user,
-                        settings: settings,
-                        schema: schema
-                    )
-                    continuation.yield(text)
+                    continuation.yield(try await generate())
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -213,13 +257,8 @@ private struct LanguageModelBackend: ExtractionGenerating {
         // already embedded in the user prompt via `PromptBuilder`; plain
         // `String` generation is the correct primary path.
         _ = schema
-        let session = LanguageModelSession(model: model, instructions: system)
-        let options = GenerationOptions(
-            temperature: settings.temperature,
-            maximumResponseTokens: settings.maximumResponseTokens
-        )
-        let response = try await session.respond(to: user, options: options)
-        return response.content
+        return try await session(system: system, images: [])
+            .respond(to: user, options: generationOptions(settings)).content
     }
 
     /// An OpenAI-compatible endpoint may or may not be serving a model that can see; only the
@@ -238,6 +277,21 @@ private struct LanguageModelBackend: ExtractionGenerating {
             return try await generate(system: system, user: user, settings: settings, schema: schema)
         }
         _ = schema
+        return try await session(system: system, images: images)
+            .respond(to: user, options: generationOptions(settings)).content
+    }
+
+    private func generationOptions(_ settings: GenerationSettings) -> GenerationOptions {
+        GenerationOptions(
+            temperature: settings.temperature,
+            maximumResponseTokens: settings.maximumResponseTokens
+        )
+    }
+
+    private func session(system: String, images: [PageImage]) -> LanguageModelSession {
+        guard !images.isEmpty else {
+            return LanguageModelSession(model: model, instructions: system)
+        }
         // The pages ride in the transcript, which is what the provider serialises into
         // `input_image` parts; the question itself stays in the prompt so it is not sent twice.
         let pages = Transcript.Entry.prompt(
@@ -256,12 +310,7 @@ private struct LanguageModelBackend: ExtractionGenerating {
             .instructions(Transcript.Instructions(segments: [.text(.init(content: system))], toolDefinitions: [])),
             pages,
         ])
-        let session = LanguageModelSession(model: model, transcript: transcript)
-        let options = GenerationOptions(
-            temperature: settings.temperature,
-            maximumResponseTokens: settings.maximumResponseTokens
-        )
-        return try await session.respond(to: user, options: options).content
+        return LanguageModelSession(model: model, transcript: transcript)
     }
 
     func streamGenerate(
@@ -270,17 +319,22 @@ private struct LanguageModelBackend: ExtractionGenerating {
         settings: GenerationSettings,
         schema: ExtractionSchema?
     ) -> AsyncThrowingStream<String, Error> {
+        streamGenerate(system: system, user: user, images: [], settings: settings, schema: schema)
+    }
+
+    func streamGenerate(
+        system: String,
+        user: String,
+        images: [PageImage],
+        settings: GenerationSettings,
+        schema: ExtractionSchema?
+    ) -> AsyncThrowingStream<String, Error> {
         _ = schema
-        let model = self.model
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let session = LanguageModelSession(model: model, instructions: system)
-                    let options = GenerationOptions(
-                        temperature: settings.temperature,
-                        maximumResponseTokens: settings.maximumResponseTokens
-                    )
-                    let stream = session.streamResponse(to: user, options: options)
+                    let stream = session(system: system, images: images)
+                        .streamResponse(to: user, options: generationOptions(settings))
                     for try await snapshot in stream {
                         // String.PartiallyGenerated == String; cumulative text so far.
                         continuation.yield(snapshot.content)

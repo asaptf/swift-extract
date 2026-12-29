@@ -83,6 +83,14 @@ extension JSONValue: Extractable {
                 .init(codingPath: [], debugDescription: "Invalid JSON: \(error.localizedDescription)")
             )
         }
+        // A field may be missing; the whole answer may not. `null` here is a model that gave up,
+        // and it is worth asking again rather than handing back.
+        if json is NSNull, schema.type != .null {
+            throw DecodingError.valueNotFound(
+                JSONValue.self,
+                .init(codingPath: [], debugDescription: "Expected JSON \(schema.type.rawValue), found null")
+            )
+        }
         return try SchemaCoercer.coerce(json, schema: schema, locale: locale, path: "")
     }
 }

@@ -51,7 +51,24 @@ struct ExtractedDocument: Sendable, Equatable {
         fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// The page text as the model is shown it, each page under a `--- Page N ---` heading.
     var fullText: String {
+        pageTexts.map { page, text in
+            page.map { "--- Page \($0 + 1) ---\n\(text)" } ?? text
+        }.joined(separator: "\n\n")
+    }
+
+    /// The page text alone, for deciding whether a value came from the document.
+    ///
+    /// Without the headings: `Page 1` is this library's writing, and a value has to be found in
+    /// what the document says. They also stood between the two halves of a value that runs over
+    /// a page break.
+    var evidenceText: String {
+        pageTexts.map(\.text).joined(separator: "\n\n")
+    }
+
+    /// Text of each page in reading order, blocks that belong to no page first.
+    private var pageTexts: [(page: Int?, text: String)] {
         var pages: [Int: [Block]] = [:]
         var unpaged: [Block] = []
         for block in blocks {
@@ -68,15 +85,14 @@ struct ExtractedDocument: Sendable, Equatable {
                 unpaged.append(cleaned)
             }
         }
-        var parts: [String] = []
+        var result: [(page: Int?, text: String)] = []
         if !unpaged.isEmpty {
-            parts.append(Self.joinBlocksReadingOrder(unpaged))
+            result.append((nil, Self.joinBlocksReadingOrder(unpaged)))
         }
         for page in pages.keys.sorted() {
-            let body = Self.joinBlocksReadingOrder(pages[page] ?? [])
-            parts.append("--- Page \(page + 1) ---\n\(body)")
+            result.append((page, Self.joinBlocksReadingOrder(pages[page] ?? [])))
         }
-        return parts.joined(separator: "\n\n")
+        return result
     }
 
     /// Join blocks into reading-order text.
@@ -204,26 +220,6 @@ struct ExtractedDocument: Sendable, Equatable {
         let text = fullText
         if text.count <= budget {
             return [self]
-        }
-
-        // Group by page when possible.
-        var pageTexts: [(page: Int?, text: String)] = []
-        var pages: [Int: [String]] = [:]
-        var unpaged: [String] = []
-        for block in blocks {
-            let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            if let page = block.pageIndex {
-                pages[page, default: []].append(trimmed)
-            } else {
-                unpaged.append(trimmed)
-            }
-        }
-        if !unpaged.isEmpty {
-            pageTexts.append((nil, unpaged.joined(separator: "\n")))
-        }
-        for page in pages.keys.sorted() {
-            pageTexts.append((page, pages[page]!.joined(separator: "\n")))
         }
 
         var result: [ExtractedDocument] = []
