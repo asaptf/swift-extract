@@ -285,7 +285,7 @@ enum LenientDecoding {
         for (index, scalar) in scalars.enumerated() {
             let previous = index > 0 ? scalars[index - 1] : nil
             if isASCIIDigit(scalar) {
-                if numberEnded { return nil }
+                if numberEnded || !continuesNumber(at: index, in: scalars) { return nil }
                 cleaned.unicodeScalars.append(scalar)
                 sawDigit = true
             } else if scalar == "." || scalar == ",", !sawDigit, let previous,
@@ -352,6 +352,21 @@ enum LenientDecoding {
 
     private static func isASCIIDigit(_ scalar: UnicodeScalar) -> Bool {
         (48...57).contains(scalar.value)
+    }
+
+    /// Whether the digit at `index` belongs to the number before it. Across a gap it does only
+    /// as a thousands group, three digits after at most three: `1 250`, not `3 12.50`.
+    private static func continuesNumber(at index: Int, in scalars: [UnicodeScalar]) -> Bool {
+        guard index > 0, isInvisibleInNumber(scalars[index - 1]),
+            let last = scalars[..<index].lastIndex(where: { !isInvisibleInNumber($0) }),
+            isASCIIDigit(scalars[last])
+        else { return true }
+        // Marks with no width are not a gap, and may stand between any two digits.
+        guard scalars[(last + 1)..<index].contains(where: { $0.properties.generalCategory != .format })
+        else { return true }
+        let before = scalars[...last].reversed().prefix(while: isASCIIDigit).count
+        let after = scalars[index...].prefix(while: isASCIIDigit).count
+        return before <= 3 && after == 3
     }
 
     /// Whether what follows an `e` is an exponent: an optional sign, then a digit.

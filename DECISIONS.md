@@ -573,10 +573,9 @@ The lenient number parser kept the digits of a string and dropped the rest, whic
 into 1202. A wrong amount that looks right is the worst thing this library can return, and a
 refused one costs a repair attempt.
 
-- **Digits join only across what groups one number:** spaces, apostrophes, `.` and `,`, and the
-  invisible marks PDF text carries. Anything else between two digits means two numbers.
-- **Evidence is stricter still.** In the document's text, digits join across a gap only when
-  exactly three follow, because running text puts unrelated numbers next to each other.
+- **Digits join only across what groups one number:** `.` and `,`, a space or an apostrophe before
+  exactly three digits, and the invisible marks PDF text carries. Anything else between two digits
+  means two numbers. The document's text is searched for evidence by the same rule.
 - **A two-digit year is not guessed in a locale with another calendar.** `67` in Thailand is 1967
   or 2567, and nothing in the string says which.
 

@@ -22,9 +22,9 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
 
 - **Text around an amount no longer becomes part of it.** `Rs. 500` was read as 0.5 and `Fr. 100`
   as 0.1, the full stop of the abbreviation taken for a decimal point. `120 m2` was 1202,
-  `2 x 4.50` was 24.5 and `12/2024` was 122024, their digits run together. The first two are now
-  500 and 100; digits with anything but a grouping mark between them are refused, so the model is
-  asked again.
+  `2 x 4.50` was 24.5, `3 12.50` was 312.50 and `12/2024` was 122024, their digits run together. The
+  first two are now 500 and 100; digits that are not one number are refused, so the model is asked
+  again. A space joins digits only before a group of three, as in `1 250`.
 - **`CHF 100.-` and `5,-` are positive.** The dash stands for cents that are not there; it was
   read as a minus.
 - **`(12.50` is refused and `(12.50) EUR` is negative.** Both were 12.50. `12.50EUR` was refused

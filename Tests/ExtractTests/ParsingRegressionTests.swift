@@ -83,12 +83,16 @@ struct ParsingRegressionTests {
 
     @Test("digits with something else between them are not one number")
     func separateNumbers() {
-        for text in ["120 m2", "2 x 4.50", "3 of 12", "12/2024", "12 USD 34", "1\u{0662}3", "10:30"] {
+        for text in [
+            "120 m2", "2 x 4.50", "3 of 12", "12/2024", "12 USD 34", "1\u{0662}3", "10:30", "3 12.50", "2024 100",
+        ] {
             #expect(decimal(text) == nil, "\(text)")
         }
         #expect(decimal("1 250,00") == 1250)
         #expect(decimal("1\u{00A0}250,00") == 1250)
         #expect(decimal("1'250.00") == 1250)
+        #expect(decimal("-1 250 000,50 EUR") == Decimal(string: "-1250000.5"))
+        #expect(decimal("1\u{200B}2.50") == Decimal(string: "12.5"))
         #expect(decimal("1’250.00") == 1250)
     }
 
