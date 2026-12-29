@@ -250,7 +250,7 @@ let receipt: Receipt = try await Extract.from(pdfURL, using: session)
 let receipt: Receipt = try await Extract.from(emailBody, using: session)
 
 // From an image file
-let receipt: Receipt = try await Extract.from(
+let photographed: Receipt = try await Extract.from(
     try ExtractionSource.image(url: photoURL),
     using: session
 )
@@ -259,7 +259,7 @@ let receipt: Receipt = try await Extract.from(
 let scanned: Receipt = try await Extract.from(scanURL, using: session)
 
 // With metadata (attempts, raw model output)
-let result = try await Extract.detailed(from: .pdf(pdfURL), using: session)
+let result = try await Extract.detailed(from: .pdf(pdfURL), as: Receipt.self, using: session)
 print(result.value.total, result.attempts, result.rawModelOutput)
 
 // Stream fields as the model produces them (completed tokens only)

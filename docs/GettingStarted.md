@@ -110,7 +110,7 @@ If unavailable, `Extract` throws `ExtractionError.modelUnavailable` with a clear
 ```swift
 let session = ExtractionSession.mock(
     MockLanguageModel(responses: [
-        #"{"fullName":"Ada Lovelace","title":"Mathematician","company":"Analytical Engines","phone":null,"email":"ada@example.com","website":"https://example.com"}"#
+        #"{"fullName":"Ada Lovelace","title":"Mathematician","company":"Analytical Engines Ltd.","phone":null,"email":"ada@example.com","website":"https://example.com"}"#
     ])
 )
 ```
@@ -138,10 +138,10 @@ let url = Bundle.main.url(forResource: "invoice", withExtension: "pdf")!
 let invoice: Invoice = try await Extract.from(url, using: session)
 
 // Explicit source enum
-let fromImage = try await Extract.from(
-    .image(try ExtractionSource.image(url: photoURL) /* unwrap */),
+let fromImage: Receipt = try await Extract.from(
+    try ExtractionSource.image(url: photoURL),
     using: session
-) as Receipt
+)
 ```
 
 Convenience:
@@ -169,6 +169,7 @@ options.invariantPolicy = .strict             // or .reportViolations to keep a 
 
 let detailed = try await Extract.detailed(
     from: .pdf(url),
+    as: Invoice.self,
     using: session,
     options: options
 )

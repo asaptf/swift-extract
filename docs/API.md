@@ -171,6 +171,7 @@ Factories: `.object`, `.string`, `.number`, `.integer`, `.boolean`, `.array`, `.
 ```swift
 public enum ExtractionSource: Sendable {
     case text(String)
+    case page(text: String, images: [PageImage])   // the model reads the picture
     case pdf(URL)
     case image(CGImage)
     case fileURL(URL)   // UTType sniff
@@ -196,7 +197,8 @@ try ExtractionSource.image(nsImage)
 | --- | --- |
 | `text` | Normalize → blocks |
 | `pdf` | Per page: keep a high-quality text layer, else rasterise (honour `/Rotate`, default 300 DPI) + Vision OCR. Auto-orient scans (0/90 axis, 180° from character order). |
-| `image` | ``OCRRecognizing`` (default ``VisionOCR`` / `VNRecognizeTextRequest`) |
+| `image` | ``OCRRecognizing`` (default ``VisionOCR`` / `VNRecognizeTextRequest`). An image file is read the way up its EXIF orientation says. |
+| `page` | The text is used for grounding, the images go to the model. Never split into chunks; a model that cannot see throws `cannotReadImages`. |
 | `fileURL` | Route by UTType / extension |
 
 Internal model: `ExtractedDocument` (ordered blocks + optional page / bounding box).
@@ -219,8 +221,8 @@ public struct IngestContext: Sendable {
     public var renderer: any PDFRendering     // default PDFKitRenderer()
 }
 
-Extract.from(source, using: session, ingest: IngestContext(ocr: myOCR))
-Extract.inspect(url, ingest: IngestContext(renderer: myRenderer))
+let receipt: Receipt = try await Extract.from(source, using: session, ingest: IngestContext(ocr: myOCR))
+let inspection = try await Extract.inspect(url, ingest: IngestContext(renderer: myRenderer))
 ```
 
 `RecognizedLine` is in oriented page space (top-left, y down, normalised `0...1`).
@@ -268,8 +270,8 @@ public enum ExtractionUpdate<T: Extractable>: Sendable {
 Overloads:
 
 ```swift
-Extract.from("raw text", using: session)           // String → .text
-Extract.from(fileURL, using: session)              // URL → .fileURL
+let a: Receipt = try await Extract.from("raw text", using: session)   // String → .text
+let b: Receipt = try await Extract.from(fileURL, using: session)      // URL → .fileURL
 Extract.stream(from: "raw text", as: T.self, using: session)
 Extract.stream(from: fileURL, as: T.self, using: session)
 ```
@@ -422,6 +424,10 @@ public enum ExtractionError: Error {
     /// `lastError` is a `DecodingError` or `InvariantValidationError`.
     case validationFailed(attempts: Int, lastError: Error, rawOutput: String)
     case mergeFailed(String)
+    /// The model answered nothing; `cap` is the token limit it was given, if any.
+    case emptyModelResponse(cap: Int?)
+    /// Page images were given to a model that reads only text.
+    case cannotReadImages
     case internalError(String)
 }
 ```
@@ -481,7 +487,7 @@ When a document is split into chunks, each chunk returns a partial JSON object. 
 partials are merged **structurally** (no model call): objects key-wise, arrays by
 concatenation with an ungrounded-entry drop and equality de-dupe, scalars by agreement
 or **grounding rank**. If two chunks disagree on a scalar, the better-grounded value
-(against **its own chunk** text) wins silently. Only **equal** grounding ranks are a
+(against the **full document** text) wins silently. Only **equal** grounding ranks are a
 genuine conflict: the library keeps the first equally-grounded occurrence and appends a
 ``MergeConflict`` with the field path and the competing JSON values. There is no
 confidence number — inspect `result.signals.mergeConflicts` the same way you inspect
@@ -503,7 +509,7 @@ leave the adapters:
 
 | Property | Convention |
 | --- | --- |
-| Origin | **Top-left** of the page (PDF media box) or image |
+| Origin | **Top-left** of the page (PDF media box) or image, as displayed: after `/Rotate` or EXIF orientation |
 | X axis | Increases to the **right** |
 | Y axis | Increases **downward** |
 | Units | **Normalised** to page/image size (`x`, `y`, `width`, `height` ∈ `[0, 1]`) |
