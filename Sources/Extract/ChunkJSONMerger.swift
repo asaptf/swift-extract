@@ -141,7 +141,7 @@ enum ChunkJSONMerger {
         conflicts: inout [MergeConflict]
     ) -> [String: Any] {
         var result = left
-        for (key, rightValue) in right {
+        for (key, rightValue) in right.sorted(by: { $0.key < $1.key }) {
             let childPath = path.isEmpty ? key : "\(path).\(key)"
             if let leftValue = result[key] {
                 result[key] = mergeValues(
@@ -220,12 +220,16 @@ enum ChunkJSONMerger {
             return left
         }
 
-        let leftRank = scalarRanks[path] ?? .ungrounded
+        // A scalar that arrived inside an object was never ranked on its own.
+        let leftRank =
+            scalarRanks[path] ?? FieldGrounding.mergeRank(forJSONValue: left, in: sourceText)
         let rightRank = FieldGrounding.mergeRank(forJSONValue: right, in: sourceText)
 
         if rightRank > leftRank {
-            // Better grounded candidate wins; not a genuine conflict.
+            // Better grounded candidate wins; not a genuine conflict — and it settles whatever
+            // the worse grounded candidates before it disagreed about.
             scalarRanks[path] = rightRank
+            conflicts.removeAll { $0.path == path }
             return right
         }
 
@@ -364,13 +368,15 @@ enum ChunkJSONMerger {
     }
 
     /// Re-box JSON numbers so a merge round-trip does not emit binary-Double noise
-    /// (`99.99` → `99.98999999999999`). `JSONSerialization` parses numbers as
+    /// (`99.99` → `99.98999999999999`). `JSONSerialization` parses fractions as
     /// `Double`; we re-emit via shortest-round-trip decimal text and `NSDecimalNumber`.
     private static func sanitizeJSONValue(_ value: Any) -> Any {
         if value is NSNull { return value }
         if let number = value as? NSNumber {
             if isBoolNumber(number) { return number }
-            return NSDecimalNumber(string: jsonNumberString(number))
+            let decimal = NSDecimalNumber(string: jsonNumberString(number))
+            // Past Decimal's range the double is all there is, and it is still valid JSON.
+            return decimal == .notANumber ? number : decimal
         }
         if let string = value as? String { return string }
         if let object = value as? [String: Any] {
@@ -382,23 +388,21 @@ enum ChunkJSONMerger {
         return value
     }
 
-    /// Shortest decimal form that still round-trips the Double (`%.15g` → `99.99`).
+    /// The number as text, digit for digit.
+    ///
+    /// Integers and decimals are exact already, and must not pass through a `Double`: a
+    /// 17-digit invoice number came out with its last digits changed. A `Double` is written in
+    /// its shortest form that still round-trips (`99.99`).
     private static func jsonNumberString(_ number: NSNumber) -> String {
         if isBoolNumber(number) {
             return number.boolValue ? "true" : "false"
         }
-        let doubleValue = number.doubleValue
-        if doubleValue.isNaN || doubleValue.isInfinite {
+        if number is NSDecimalNumber || !CFNumberIsFloatType(number) {
             return number.stringValue
         }
+        let text = "\(number.doubleValue)"
         // Integers: avoid `1.0` when the value is integral.
-        if doubleValue.rounded() == doubleValue,
-            doubleValue >= Double(Int64.min),
-            doubleValue <= Double(Int64.max)
-        {
-            return String(Int64(doubleValue))
-        }
-        return String(format: "%.15g", doubleValue)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
     }
 
     private static func compactJSON(_ value: Any) -> String {
