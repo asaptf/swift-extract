@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-29
+
 An audit of the whole library, most of it about answers that came back wrong with nothing to say
 so: amounts and dates read as other amounts and dates, turned pages and photos read out of order,
 numbers changed by the merge of a long document. Four of the bugs crashed the app.
