@@ -142,7 +142,7 @@ struct ParsingRegressionTests {
 
     @Test("half a pair of parentheses is not a positive amount")
     func parentheses() {
-        for text in ["(12.50", "12.50)", "(12.50)+", "(12.50)-"] {
+        for text in ["12 (net) 345", "(12.50", "12.50)", "(12.50)+", "(12.50)-"] {
             #expect(decimal(text) == nil, "\(text)")
         }
         #expect(decimal("(12.50)") == Decimal(string: "-12.5"))

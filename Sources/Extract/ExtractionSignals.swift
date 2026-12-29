@@ -565,7 +565,7 @@ enum FieldGrounding {
             if containsNumericCandidate(source.raw, candidate: candidate) {
                 return LeafOutcome(
                     grounding: .verbatim,
-                    provenance: locateNumeric(candidate: candidate, mode: .verbatim, source: source)
+                    provenance: locateNumeric(candidate: candidate, mode: .number, source: source)
                 )
             }
         }
@@ -594,6 +594,8 @@ enum FieldGrounding {
     private enum LocateMode {
         case verbatim
         case normalized
+        /// As ``verbatim``, but the match has to be a whole number of the text.
+        case number
     }
 
     /// Locate `value` in positioned geometry. Prefers table cells, then single blocks,
@@ -797,6 +799,8 @@ enum FieldGrounding {
                 return haystack == value
             }
             return haystack.contains(value)
+        case .number:
+            return requireFullEquality ? haystack == value : containsNumericCandidate(haystack, candidate: value)
         case .normalized:
             let nh = normalizeForSearch(haystack, stats: nil)
             let nv = normalizeForSearch(value, stats: nil)
@@ -827,7 +831,10 @@ enum FieldGrounding {
         return abs(a.midY - b.midY) <= tol
     }
 
-    /// Substring match that respects numeric sign boundaries.
+    /// Substring match that respects where a number begins and ends, and its sign.
+    ///
+    /// The match may not cut a run of digits: `12.5` is not found in `12.54`, nor `345` in
+    /// `12345`. Zeros after a decimal point change nothing, so `12.5` is found in `12.50`.
     ///
     /// An unsigned candidate must not match when the occurrence is immediately
     /// preceded by a minus (Unicode-aware). A signed candidate already includes
@@ -849,9 +856,26 @@ enum FieldGrounding {
                     continue
                 }
             }
-            return true
+            if !cutsDigits(of: source, at: range, candidate: candidate) { return true }
+            searchStart = source.index(after: range.lowerBound)
         }
         return false
+    }
+
+    private static func cutsDigits(
+        of source: String, at range: Range<String.Index>, candidate: String
+    ) -> Bool {
+        func isDigit(_ character: Character?) -> Bool {
+            character.map { $0.isASCII && $0.isNumber } ?? false
+        }
+        if isDigit(candidate.first), range.lowerBound > source.startIndex,
+            isDigit(source[source.index(before: range.lowerBound)])
+        {
+            return true
+        }
+        var rest = source[range.upperBound...]
+        if candidate.contains(".") { rest = rest.drop { $0 == "0" } }
+        return isDigit(rest.first)
     }
 
     private static func candidateHasLeadingMinus(_ candidate: String) -> Bool {
@@ -921,6 +945,9 @@ enum FieldGrounding {
                 groupLength = 0
                 isWholePart = false
             } else if scalar == ",", isDigit(index - 1), isDigit(index + 1) {
+                // Grouping before exactly three digits, a decimal comma before any other number.
+                let isGrouping = isDigit(index + 2) && isDigit(index + 3) && !isDigit(index + 4)
+                if !isGrouping { out.append(".") }
                 groupLength = 0
                 isWholePart = false
             } else if isMinusScalar(scalar), isDigit(index + 1) {

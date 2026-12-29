@@ -61,6 +61,11 @@ struct EvidenceRegressionTests {
     func rounding() {
         #expect(grounding(Decimal(string: "12.54")!, in: "Total 12.5") == .reformatted)
         #expect(grounding(Decimal(string: "12.5")!, in: "Total 12.50") == .verbatim)
+        #expect(grounding(Decimal(string: "12.5")!, in: "Total 12.54") == .reformatted)
+        #expect(grounding(Decimal(string: "12.5")!, in: "Total 12,50 EUR") == .normalized)
+        #expect(grounding(1250, in: "Total 12,50 EUR") == .reformatted)
+        #expect(grounding(345, in: "Order 12345") == .reformatted)
+        #expect(grounding(345, in: "Order 12345, item 345") == .verbatim)
     }
 
     @Test("a dynamic date that was reformatted is not reported absent")

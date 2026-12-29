@@ -78,7 +78,9 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
 **Evidence**
 
 - **Only what is on the page counts.** `Page 1` was found in the headings this library adds, 12345
-  in `12 units, reference 345`, and 12.54 in `12.5`.
+  in `12 units, reference 345`, 12.54 in `12.5`, and 12.5 in `12.54`. An amount printed with a
+  decimal comma, `12,50`, is now evidence for 12.5 and no longer for 1250. More numbers are
+  therefore reported `reformatted`, and a number's box is no longer that of a longer number.
 - **A value that runs over a page break is found,** and a dynamic `date` field that was reformatted
   is no longer reported absent.
 - **`isApproximatelyEqual` is false for `Decimal.nan`,** which equalled everything.

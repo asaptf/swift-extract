@@ -434,6 +434,8 @@ enum LenientDecoding {
             guard !outside.contains(where: { $0 == "-" || $0 == "+" }) else { return nil }
             return ("\(before)\(inner)\(after)".trimmingCharacters(in: .whitespacesAndNewlines), true)
         case (false, true):
+            // `12 (net) 345` is two numbers with a remark between them.
+            guard !before.contains(where: \.isNumber) || !after.contains(where: \.isNumber) else { return nil }
             return (outside.trimmingCharacters(in: .whitespacesAndNewlines), false)
         default:
             return nil
