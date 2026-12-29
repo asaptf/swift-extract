@@ -155,7 +155,8 @@ enum SchemaCoercer {
             }
             decimal = parsed
         } else if let string = json as? String {
-            guard let parsed = LenientDecoding.parseDecimal(string, locale: locale) else {
+            let parse = integer ? LenientDecoding.parseInteger : LenientDecoding.parseDecimal
+            guard let parsed = parse(string, locale) else {
                 throw typeError(path: path, expected: integer ? "integer" : "number", found: string)
             }
             decimal = parsed

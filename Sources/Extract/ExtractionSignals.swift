@@ -392,7 +392,7 @@ enum FieldGrounding {
         encoder.outputFormatting = []
 
         guard let data = try? encoder.encode(value),
-            let root = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            let root = try? WrittenJSON.foundationValue(of: String(decoding: data, as: UTF8.self))
         else {
             return ExtractionSignals(attempts: attempts, chunksUsed: chunksUsed, fields: [])
         }

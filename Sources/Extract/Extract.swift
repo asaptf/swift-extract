@@ -499,6 +499,8 @@ public enum Extract {
                     raw,
                     schema: schema,
                     locale: options.locale,
+                    // As ``SchemaCoercer`` reads them.
+                    untypedItems: T.self == JSONValue.self ? .string() : nil,
                     emptyContributionOnNullOrNonObject: true
                 )
                 return (json, attempt + 1)
@@ -863,23 +865,14 @@ private enum PartialJSONValidator {
         _ raw: String,
         schema: ExtractionSchema,
         locale: Locale?,
+        untypedItems: ExtractionSchema?,
         emptyContributionOnNullOrNonObject: Bool = false
     ) throws -> String {
         let cleaned = JSONFenceStripper.strip(raw, expectedRoot: schema.type)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: [], debugDescription: "Partial JSON is not valid UTF-8")
-            )
-        }
-        let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        let json = try WrittenJSON(validating: cleaned)
         if schema.type == .object {
-            if value is [String: Any] {
-                guard let json = WrittenJSON(cleaned) else {
-                    throw DecodingError.dataCorrupted(
-                        .init(codingPath: [], debugDescription: "Partial JSON is nested too deeply")
-                    )
-                }
-                return try json.typed(by: schema, locale: locale).text
+            if case .object = json {
+                return try json.typed(by: schema, locale: locale, untypedItems: untypedItems).text
             }
             if emptyContributionOnNullOrNonObject {
                 // Bare null / array / scalar: not a usable partial object.

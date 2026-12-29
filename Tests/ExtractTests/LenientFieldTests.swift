@@ -215,6 +215,9 @@ struct LenientFieldTests {
             #expect(read(json, \SingleField.value, \SingleField.Partial.value) == nil, "\(json)")
         }
         #expect(real(#""0.00""#) == 0)
+        // Foundation wraps the exponent round to 1.23e+129.
+        #expect(real(#""1.23e-127""#) == nil)
+        #expect(real(#""1.5e-3""#) == 0.0015)
     }
 
     @Test("the elements of a primitive array are read the same way")
@@ -335,7 +338,7 @@ struct LenientFieldTests {
 
     @Test("a flag two chunks repeat is one flag, however they write it")
     func mergedFlags() async throws {
-        let lists: Lists = try await merge([#"{"flags":[true]}"#, #"{"flags":[1,"yes"]}"#], of: filler)
+        let lists: Lists = try await merge([#"{"flags":[true]}"#, #"{"flags":[1,1.0,1e0,"yes"]}"#], of: filler)
         #expect(lists.flags == [true])
     }
 

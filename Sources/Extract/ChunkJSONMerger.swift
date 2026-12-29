@@ -123,9 +123,7 @@ enum ChunkJSONMerger {
     /// Returns a JSON object only when the partial is a usable contribution.
     private static func parseObjectContributing(_ raw: String) -> [String: Any]? {
         let cleaned = JSONFenceStripper.strip(raw, expectedRoot: .object)
-        guard let data = cleaned.data(using: .utf8) else { return nil }
-        guard let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        else { return nil }
+        guard let value = try? WrittenJSON.foundationValue(of: cleaned) else { return nil }
         if value is NSNull { return nil }
         return value as? [String: Any]
     }
@@ -376,8 +374,8 @@ enum ChunkJSONMerger {
     }
 
     /// Re-box JSON numbers so a merge round-trip does not emit binary-Double noise
-    /// (`99.99` → `99.98999999999999`). `JSONSerialization` parses fractions as
-    /// `Double`; we re-emit via shortest-round-trip decimal text and `NSDecimalNumber`.
+    /// (`99.99` → `99.98999999999999`). A number is an exact `NSDecimalNumber` already, unless it
+    /// is past Decimal's range.
     private static func sanitizeJSONValue(_ value: Any) -> Any {
         if value is NSNull { return value }
         if let number = value as? NSNumber {
@@ -399,8 +397,8 @@ enum ChunkJSONMerger {
     /// The number as text, digit for digit.
     ///
     /// Integers and decimals are exact already, and must not pass through a `Double`: a
-    /// 17-digit invoice number came out with its last digits changed. A `Double` is written in
-    /// its shortest form that still round-trips (`99.99`).
+    /// 17-digit invoice number came out with its last digits changed. A `Double`, which only a
+    /// number past Decimal's range is, is written in its shortest form that still round-trips.
     private static func jsonNumberString(_ number: NSNumber) -> String {
         if isBoolNumber(number) {
             return number.boolValue ? "true" : "false"

@@ -70,19 +70,18 @@ extension JSONValue: Extractable {
     ) throws -> JSONValue {
         let schema = extractionSchema
         let cleaned = JSONFenceStripper.strip(jsonText, expectedRoot: schema.type)
-        guard let data = cleaned.data(using: .utf8) else {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: [], debugDescription: "JSON text is not valid UTF-8")
-            )
-        }
-        let json: Any
+        let written: WrittenJSON
         do {
-            json = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            written = try WrittenJSON(validating: cleaned)
+        } catch let error as DecodingError {
+            throw error
         } catch {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [], debugDescription: "Invalid JSON: \(error.localizedDescription)")
             )
         }
+        // Typed first, while a number in a string field still has its digits.
+        let json = try written.typed(by: schema, locale: locale, untypedItems: .string()).foundationValue
         // A field may be missing; the whole answer may not. `null` here is a model that gave up,
         // and it is worth asking again rather than handing back.
         if json is NSNull, schema.type != .null {

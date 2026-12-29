@@ -17,6 +17,23 @@ enum WrittenJSON: Sendable {
         let value: WrittenJSON
     }
 
+    /// `text` as `JSONSerialization` reads it, but with exact numbers: that one reads a fraction as a
+    /// `Double`, which turns 99999999999999.99 into 99999999999999.98.
+    static func foundationValue(of text: String) throws -> Any {
+        try WrittenJSON(validating: text).foundationValue
+    }
+
+    /// Throws what is wrong with `text` when it is not JSON, or is nested too deeply.
+    init(validating text: String) throws {
+        _ = try JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])
+        guard let json = WrittenJSON(text) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: [], debugDescription: "JSON is nested too deeply")
+            )
+        }
+        self = json
+    }
+
     /// `nil` when `text` is not JSON, or is nested too deeply. Other mistakes in it are left for the
     /// decoder to find.
     init?(_ text: String) {
@@ -33,6 +50,32 @@ enum WrittenJSON: Sendable {
             return "[\(items.map(\.text).joined(separator: ","))]"
         case .object(let members):
             return "{\(members.map { "\($0.key):\($0.value.text)" }.joined(separator: ","))}"
+        }
+    }
+
+    var foundationValue: Any {
+        switch self {
+        case .number(let literal):
+            if let decimal = Decimal(string: literal, locale: Locale(identifier: "en_US_POSIX")), !decimal.isNaN {
+                return NSDecimalNumber(decimal: decimal)
+            }
+            // Past Decimal's range the double is all there is.
+            return NSNumber(value: Double(literal) ?? .nan)
+        case .other("null"):
+            return NSNull()
+        case .other("true"):
+            return NSNumber(value: true)
+        case .other("false"):
+            return NSNumber(value: false)
+        case .other(let raw):
+            return Self.string(raw) ?? ""
+        case .array(let items):
+            return items.map(\.foundationValue)
+        case .object(let members):
+            // Foundation takes the first value of a key given twice.
+            return Dictionary(
+                members.map { (Self.string($0.key) ?? "", $0.value.foundationValue) },
+                uniquingKeysWith: { first, _ in first })
         }
     }
 
@@ -61,9 +104,14 @@ enum WrittenJSON: Sendable {
     ///
     /// A string that is no number for its field stays, for the decoder to refuse. A number whose
     /// digits a string field cannot know, as in ``digits(at:)``, throws: after the merge there is
-    /// nothing to tell by. `isRepeated` is whether a key on the way to this value was given twice.
+    /// nothing to tell by.
+    ///
+    /// - Parameters:
+    ///   - untypedItems: The schema for the items of an array whose own schema gives none.
+    ///   - isRepeated: Whether a key on the way to this value was given twice.
     func typed(
-        by schema: ExtractionSchema, locale: Locale?, path: [any CodingKey] = [], isRepeated: Bool = false
+        by schema: ExtractionSchema, locale: Locale?, untypedItems: ExtractionSchema? = nil,
+        path: [any CodingKey] = [], isRepeated: Bool = false
     ) throws -> WrittenJSON {
         switch (self, schema.type) {
         case (.object(let members), .object):
@@ -72,19 +120,22 @@ enum WrittenJSON: Sendable {
                 try zip(members, names).map { member, name in
                     guard let name, let schema = schema.properties?[name] else { return member }
                     let value = try member.value.typed(
-                        by: schema, locale: locale, path: path + [AnyCodingKey(name)],
+                        by: schema, locale: locale, untypedItems: untypedItems,
+                        path: path + [AnyCodingKey(name)],
                         isRepeated: isRepeated || names.filter { $0 == name }.count > 1)
                     return Member(key: member.key, value: value)
                 })
         case (.array(let items), .array):
-            guard let schema = schema.items else { return self }
+            guard let schema = schema.items ?? untypedItems else { return self }
             return .array(
                 try items.enumerated().map { index, item in
                     try item.typed(
-                        by: schema, locale: locale, path: path + [AnyCodingKey(index: index)],
+                        by: schema, locale: locale, untypedItems: untypedItems,
+                        path: path + [AnyCodingKey(index: index)],
                         isRepeated: isRepeated)
                 })
-        case (.number(let literal), .string) where schema.format == nil && schema.enumValues == nil:
+        case (.number(let literal), .string) where !["date", "date-time", "uri"].contains(schema.format):
+            // A date may be a timestamp, and no URL is a number.
             guard Self.isPlain(literal), !isRepeated else {
                 throw DecodingError.typeMismatch(
                     String.self,
@@ -94,12 +145,11 @@ enum WrittenJSON: Sendable {
             return .other("\"\(literal)\"")
         case (.other(let raw), .integer), (.other(let raw), .number):
             let parse = schema.type == .integer ? LenientDecoding.parseInteger : LenientDecoding.parseDecimal
-            guard let value = Self.string(raw).flatMap({ parse($0, locale) }), Self.survivesMerge(value) else {
-                return self
-            }
-            return .number(value.description)
+            return Self.string(raw).flatMap { parse($0, locale) }.map { .number($0.description) } ?? self
         case (.number(let literal), .boolean):
-            return Int(literal).map { .other($0 != 0 ? "true" : "false") } ?? self
+            // `1.0` is 1, as it is for the decoder.
+            let value = Decimal(string: literal, locale: Locale(identifier: "en_US_POSIX"))
+            return value.flatMap { Int($0.description) }.map { .other($0 != 0 ? "true" : "false") } ?? self
         case (.other(let raw), .boolean):
             return Self.string(raw).flatMap(LenientDecoding.parseBool).map { .other($0 ? "true" : "false") } ?? self
         default:
@@ -112,19 +162,16 @@ enum WrittenJSON: Sendable {
         literal.wholeMatch(of: #/-?(0|[1-9][0-9]*)(\.[0-9]+)?/#) != nil
     }
 
-    /// Whether ``ChunkJSONMerger`` reads `value` back as it is. It reads a fraction as a `Double`,
-    /// which turns 99999999999999.99 into 99999999999999.98. A string keeps every digit.
-    private static func survivesMerge(_ value: Decimal) -> Bool {
-        let text = value.description
-        return Int64(text) != nil || UInt64(text) != nil
-            || Double(text).flatMap { Decimal(string: "\($0)", locale: Locale(identifier: "en_US_POSIX")) } == value
-    }
-
     /// What a JSON string says, or `nil` when `raw` is not one.
     private static func string(_ raw: String) -> String? {
-        guard raw.hasPrefix("\"") else { return nil }
-        guard raw.contains("\\") else { return String(raw.dropFirst().dropLast()) }
-        return try? JSONDecoder().decode(String.self, from: Data(raw.utf8))
+        // Not by character: an accent that opens the string is one character with the quote.
+        let bytes = raw.utf8
+        guard bytes.first == UInt8(ascii: "\"") else { return nil }
+        guard bytes.contains(UInt8(ascii: "\\")) else {
+            return String(decoding: bytes.dropFirst().dropLast(), as: UTF8.self)
+        }
+        let value = try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: [.fragmentsAllowed])
+        return value as? String
     }
 
     // MARK: - Parser

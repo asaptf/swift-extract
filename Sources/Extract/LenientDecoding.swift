@@ -585,6 +585,8 @@ enum LenientDecoding {
         }
 
         if expInt != 0 {
+            // Outside these Decimal's exponent wraps round: 1.23e-127 became 1.23e+129.
+            guard (-128...127).contains(value.exponent + expInt) else { return nil }
             // O(1) scale via Decimal's exponent rather than iterative *10 / ÷10.
             let scale = Decimal(sign: .plus, exponent: expInt, significand: 1)
             value *= scale
