@@ -258,7 +258,7 @@ enum SchemaCoercer {
     }
 }
 
-private struct AnyCodingKey: CodingKey {
+struct AnyCodingKey: CodingKey {
     var stringValue: String
     var intValue: Int?
 

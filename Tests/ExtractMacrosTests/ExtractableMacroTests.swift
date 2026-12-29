@@ -47,7 +47,7 @@ final class ExtractableMacroTests: XCTestCase {
                         public init(from decoder: Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
                             self.name = try container.decodeLenientStringIfPresent(forKey: .name)
-                            self.age = try container.decodeIfPresent(Int.self, forKey: .age)
+                            self.age = try container.decodeLenientIfPresent(Int.self, forKey: .age)
                         }
                     }
                 }
@@ -56,7 +56,7 @@ final class ExtractableMacroTests: XCTestCase {
                     public init(from decoder: Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
                         self.name = try container.decodeLenientString(forKey: .name)
-                        self.age = try container.decode(Int.self, forKey: .age)
+                        self.age = try container.decodeLenient(Int.self, forKey: .age)
                     }
                     public func encode(to encoder: Encoder) throws {
                         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -108,7 +108,7 @@ final class ExtractableMacroTests: XCTestCase {
 
                         public init(from decoder: Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.total = try container.decodeIfPresent(Int.self, forKey: .total)
+                            self.total = try container.decodeLenientIfPresent(Int.self, forKey: .total)
                             self.`default` = try container.decodeLenientBoolIfPresent(forKey: .`default`)
                         }
                     }
@@ -117,7 +117,7 @@ final class ExtractableMacroTests: XCTestCase {
                 extension Item: Extractable, Codable, Sendable {
                     public init(from decoder: Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.total = try container.decode(Int.self, forKey: .total)
+                        self.total = try container.decodeLenient(Int.self, forKey: .total)
                         self.`default` = try container.decodeLenientBool(forKey: .`default`)
                     }
                     public func encode(to encoder: Encoder) throws {
@@ -247,7 +247,7 @@ final class ExtractableMacroTests: XCTestCase {
                         public init(from decoder: Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
                             self.enabled = try container.decodeLenientBoolIfPresent(forKey: .enabled)
-                            self.tags = try container.decodeIfPresent([String].self, forKey: .tags)
+                            self.tags = try container.decodeLenientIfPresent([String].self, forKey: .tags)
                         }
                     }
                 }
@@ -256,12 +256,88 @@ final class ExtractableMacroTests: XCTestCase {
                     public init(from decoder: Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
                         self.enabled = try container.decodeLenientBool(forKey: .enabled)
-                        self.tags = try container.decode([String].self, forKey: .tags)
+                        self.tags = try container.decodeLenient([String].self, forKey: .tags)
                     }
                     public func encode(to encoder: Encoder) throws {
                         var container = encoder.container(keyedBy: CodingKeys.self)
                         try container.encode(self.enabled, forKey: .enabled)
                         try container.encode(self.tags, forKey: .tags)
+                    }
+                }
+                """,
+            macros: macros
+        )
+    }
+
+    func testPrimitiveArraysDecodeLeniently() {
+        assertMacroExpansion(
+            """
+            @Extractable
+            struct Row {
+                let prices: [Decimal]
+                let counts: Array<Int>?
+                let grid: [[Double]]
+                let ratio: Float?
+            }
+            """,
+            expandedSource: """
+                struct Row {
+                    let prices: [Decimal]
+                    let counts: Array<Int>?
+                    let grid: [[Double]]
+                    let ratio: Float?
+
+                    public enum CodingKeys: String, CodingKey {
+                        case prices
+                        case counts
+                        case grid
+                        case ratio
+                    }
+
+                    public nonisolated static var extractionSchema: ExtractionSchema {
+                        .object(
+                            title: "Row",
+                            properties: [
+                                "prices": .array(items: .number()),
+                                "counts": .array(items: .integer()).optional(),
+                                "grid": .array(items: .array(items: .number())),
+                                "ratio": .number().optional()
+                            ],
+                            required: ["prices", "grid"],
+                            propertyOrder: ["prices", "counts", "grid", "ratio"]
+                        )
+                    }
+
+                    public struct Partial: Decodable, Sendable {
+                        public let prices: [Decimal]?
+                        public let counts: [Int]?
+                        public let grid: [[Double]]?
+                        public let ratio: Float?
+
+                        public init(from decoder: Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.prices = try container.decodeLenientIfPresent([Decimal].self, forKey: .prices)
+                            self.counts = try container.decodeLenientIfPresent([Int].self, forKey: .counts)
+                            self.grid = try container.decodeLenientIfPresent([[Double]].self, forKey: .grid)
+                            self.ratio = try container.decodeLenientIfPresent(Float.self, forKey: .ratio)
+                        }
+                    }
+                }
+
+                extension Row: Extractable, Codable, Sendable {
+                    public init(from decoder: Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.prices = try container.decodeLenient([Decimal].self, forKey: .prices)
+                        self.counts = try container.decodeLenientIfPresent(Array<Int>.self, forKey: .counts)
+                        self.grid = try container.decodeLenient([[Double]].self, forKey: .grid)
+                        self.ratio = try container.decodeLenientIfPresent(Float.self, forKey: .ratio)
+                    }
+                    public func encode(to encoder: Encoder) throws {
+                        var container = encoder.container(keyedBy: CodingKeys.self)
+                        try container.encode(self.prices, forKey: .prices)
+                        try container.encodeIfPresent(self.counts, forKey: .counts)
+                        try container.encode(self.grid, forKey: .grid)
+                        try container.encodeIfPresent(self.ratio, forKey: .ratio)
                     }
                 }
                 """,

@@ -97,6 +97,17 @@ numbers changed by the merge of a long document. Four of the bugs crashed the ap
 
 ### Changed
 
+- **An `@Extractable` field takes a number written as a string, and a string written as a number.**
+  `"invoiceNumber": 12345` for a `String`, or `"quantity": "2"` for an `Int` or a `Double`, cost a
+  repair attempt though the answer was right. Both are read now, in arrays of primitives and in
+  streamed partials too, and `[Decimal]` and `[Bool]` take what a single field of the type does.
+  - A number becomes a string with the digits the model wrote, `2024.10` and 17-digit document
+    numbers included. One with an exponent is refused, since that leaves digits out.
+  - A string becomes a number by the rules for `Decimal`, in the document's locale. An integer field
+    refuses one that is not whole or does not fit.
+  - Strings in an array are trimmed, as single ones were.
+  - In a long document each chunk's answer gets the types of the schema before the merge, so `"2"`
+    and `2` are one value there, and a quoted number is weighed as a number.
 - **Boxes of a `/Rotate` page's text layer are in the frame the page is displayed in,** as its OCR
   boxes always were. Code that turned them itself should stop.
 - **Boxes of a photo with an EXIF orientation are in the upright picture,** not in the stored one.

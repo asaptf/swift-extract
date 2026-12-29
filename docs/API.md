@@ -692,6 +692,8 @@ for a full `IdentityDocument` mapping recipe.
 Generated `init(from:)` uses package helpers such as:
 
 - `decodeLenientString` / `Decimal` / `Date` / `URL` / `Bool`
+- `decodeLenient(_:forKey:)` for integers, `Double` / `Float` and arrays of primitives: `"2"` is
+  read as 2 and, in a `String` field, `12345` as `"12345"`. What leaves a doubt is refused
 - `Extractable.decodeExtracted(from:locale:)` for top-level JSON text (also strips fences)
 
 These are public so hand-written `Extractable` types can share behavior.

@@ -5,13 +5,20 @@ extension CodingUserInfoKey {
     public static let swiftExtractLocale = CodingUserInfoKey(
         rawValue: "com.swift-extract.decoding-locale"
     )!
+
+    /// The ``WrittenJSON`` being decoded.
+    static let writtenJSON = CodingUserInfoKey(
+        rawValue: "com.swift-extract.written-json"
+    )!
 }
 
 // MARK: - Decoder factory
 
 enum LenientDecoding {
-    static func makeDecoder(locale: Locale?) -> JSONDecoder {
+    /// A decoder for `jsonText`, which it needs to know how the numbers in it are written.
+    static func makeDecoder(for jsonText: String, locale: Locale?) -> JSONDecoder {
         let decoder = JSONDecoder()
+        decoder.userInfo[.writtenJSON] = WrittenJSON(jsonText)
         if let locale {
             decoder.userInfo[.swiftExtractLocale] = locale
         }
@@ -367,6 +374,25 @@ enum LenientDecoding {
         // `Decimal(string:)` is itself lenient (trailing junk, multi-dot truncation).
         // We only call it after structural validation so those paths are unreachable.
         return finiteDecimal(string: signed)
+    }
+
+    /// ``parseDecimal(_:locale:)`` for a whole number; `nil` for any other.
+    static func parseInteger(_ string: String, locale: Locale? = nil) -> Decimal? {
+        // Decimal holds any 38 digits. It drops later ones, and with them what makes a fraction.
+        guard string.unicodeScalars.filter(isASCIIDigit).count <= 38,
+            let decimal = parseDecimal(string, locale: locale), !decimal.description.contains(".")
+        else {
+            return nil
+        }
+        return decimal
+    }
+
+    static func parseBool(_ string: String) -> Bool? {
+        switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "true", "yes", "y", "1": return true
+        case "false", "no", "n", "0": return false
+        default: return nil
+        }
     }
 
     private static func isASCIIDigit(_ scalar: UnicodeScalar) -> Bool {
@@ -790,12 +816,163 @@ enum LenientDecoding {
     }
 }
 
+// MARK: - Values written as another JSON type
+
+/// A type read from more than its own JSON type: a string from a number, a number from a string.
+private protocol LenientlyDecodable: Decodable {
+    static func decodeLeniently(from decoder: Decoder) throws -> Self
+}
+
+/// Decodes `Value` leniently when it is ``LenientlyDecodable``, and as usual when it is not.
+///
+/// A wrapper, because an array decodes its elements itself.
+private struct LenientValue<Value: Decodable>: Decodable {
+    let value: Value
+
+    init(from decoder: Decoder) throws {
+        if let type = Value.self as? any LenientlyDecodable.Type,
+            let value = try type.decodeLeniently(from: decoder) as? Value
+        {
+            self.value = value
+        } else {
+            value = try decoder.singleValueContainer().decode(Value.self)
+        }
+    }
+}
+
+extension LenientlyDecodable {
+    /// `Self` as JSON has it or, when the JSON is a string instead, what `parse` makes of it in the
+    /// decoder's locale.
+    fileprivate static func decodeNumber(
+        from decoder: Decoder,
+        expected: String,
+        parse: (String, Locale?) -> Self?
+    ) throws -> Self {
+        let container = try decoder.singleValueContainer()
+        do {
+            return try container.decode(Self.self)
+        } catch {
+            // A number that does not fit, or no number at all: the error already says so.
+            guard let string = try? container.decode(String.self) else { throw error }
+            let locale = decoder.userInfo[.swiftExtractLocale] as? Locale
+            if let value = parse(string, locale) { return value }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Expected \(expected), got '\(string)'"
+            )
+        }
+    }
+}
+
+extension LenientlyDecodable where Self: FixedWidthInteger {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> Self {
+        try decodeNumber(from: decoder, expected: "integer") { string, locale in
+            // Out of range is `nil`.
+            LenientDecoding.parseInteger(string, locale: locale).flatMap { Self($0.description) }
+        }
+    }
+}
+
+extension LenientlyDecodable where Self: BinaryFloatingPoint & LosslessStringConvertible {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> Self {
+        try decodeNumber(from: decoder, expected: "number") { string, locale in
+            // Through text: `NSDecimalNumber.doubleValue` can miss the nearest value.
+            guard let decimal = LenientDecoding.parseDecimal(string, locale: locale),
+                let value = Self(decimal.description), value.isFinite, value.isZero == decimal.isZero
+            else {
+                return nil
+            }
+            return value
+        }
+    }
+}
+
+extension Int: LenientlyDecodable {}
+extension Int8: LenientlyDecodable {}
+extension Int16: LenientlyDecodable {}
+extension Int32: LenientlyDecodable {}
+extension Int64: LenientlyDecodable {}
+extension UInt: LenientlyDecodable {}
+extension UInt8: LenientlyDecodable {}
+extension UInt16: LenientlyDecodable {}
+extension UInt32: LenientlyDecodable {}
+extension UInt64: LenientlyDecodable {}
+extension Float: LenientlyDecodable {}
+extension Double: LenientlyDecodable {}
+extension CGFloat: LenientlyDecodable {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> CGFloat {
+        CGFloat(try Double.decodeLeniently(from: decoder))
+    }
+}
+
+extension Decimal: LenientlyDecodable {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> Decimal {
+        try decodeNumber(from: decoder, expected: "decimal number", parse: LenientDecoding.parseDecimal)
+    }
+}
+
+extension String: LenientlyDecodable {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> String {
+        let container = try decoder.singleValueContainer()
+        do {
+            return try container.decode(String.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            let json = decoder.userInfo[.writtenJSON] as? WrittenJSON
+            guard let digits = json?.digits(at: decoder.codingPath) else { throw error }
+            return digits
+        }
+    }
+}
+
+extension Bool: LenientlyDecodable {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> Bool {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Bool.self) {
+            return value
+        }
+        if let int = try? container.decode(Int.self) {
+            return int != 0
+        }
+        let string = try container.decode(String.self)
+        guard let value = LenientDecoding.parseBool(string) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Expected bool, got '\(string)'"
+            )
+        }
+        return value
+    }
+}
+
+extension Array: LenientlyDecodable where Element: Decodable {
+    fileprivate static func decodeLeniently(from decoder: Decoder) throws -> [Element] {
+        try decoder.singleValueContainer().decode([LenientValue<Element>].self).map(\.value)
+    }
+}
+
 // MARK: - Keyed container helpers (used by generated init(from:))
 
 extension KeyedDecodingContainer {
+    /// Decodes a primitive or an array of primitives, taking a number for a string and a string for
+    /// a number where that leaves no doubt about the value.
+    ///
+    /// A number becomes a string with the digits the JSON has, which only
+    /// ``Extractable/decodeExtracted(from:locale:)`` knows: another decoder refuses it. A string is
+    /// read as a number in the decoder's `swiftExtractLocale`, and refused for an integer unless it
+    /// is whole and in range.
+    public func decodeLenient<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws -> Value {
+        try decode(LenientValue<Value>.self, forKey: key).value
+    }
+
+    public func decodeLenientIfPresent<Value: Decodable>(
+        _ type: Value.Type, forKey key: Key
+    ) throws -> Value? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return try decodeLenient(type, forKey: key)
+    }
+
     public func decodeLenientString(forKey key: Key) throws -> String {
-        let raw = try decode(String.self, forKey: key)
-        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        try decodeLenient(String.self, forKey: key)
     }
 
     public func decodeLenientStringIfPresent(forKey key: Key) throws -> String? {
@@ -879,25 +1056,7 @@ extension KeyedDecodingContainer {
     }
 
     public func decodeLenientBool(forKey key: Key) throws -> Bool {
-        if let value = try? decode(Bool.self, forKey: key) {
-            return value
-        }
-        if let int = try? decode(Int.self, forKey: key) {
-            return int != 0
-        }
-        let string = try decode(String.self, forKey: key)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        switch string {
-        case "true", "yes", "y", "1": return true
-        case "false", "no", "n", "0": return false
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: key,
-                in: self,
-                debugDescription: "Expected bool, got '\(string)'"
-            )
-        }
+        try decodeLenient(Bool.self, forKey: key)
     }
 
     public func decodeLenientBoolIfPresent(forKey key: Key) throws -> Bool? {
@@ -940,7 +1099,7 @@ extension Extractable {
                 .init(codingPath: [], debugDescription: "JSON text is not valid UTF-8")
             )
         }
-        let decoder = LenientDecoding.makeDecoder(locale: locale)
+        let decoder = LenientDecoding.makeDecoder(for: cleaned, locale: locale)
         return try decoder.decode(Self.self, from: data)
     }
 
@@ -957,7 +1116,7 @@ extension Extractable {
                 .init(codingPath: [], debugDescription: "Partial JSON is not valid UTF-8")
             )
         }
-        let decoder = LenientDecoding.makeDecoder(locale: locale)
+        let decoder = LenientDecoding.makeDecoder(for: jsonText, locale: locale)
         return try decoder.decode(Partial.self, from: data)
     }
 }
