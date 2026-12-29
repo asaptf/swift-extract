@@ -33,7 +33,7 @@ extension ExtractionSource {
 // MARK: - Platform image conveniences
 
 extension ExtractionSource {
-    /// One picture, decoded from the bytes of an image file.
+    /// One picture, decoded from the bytes of an image file, the way up the file says it is.
     ///
     /// Throws for a file of several frames — a fax, a scanner's multi-page TIFF, an animated
     /// GIF. A picture is one page, and keeping the first frame would drop the rest without a
@@ -78,8 +78,10 @@ extension ExtractionSource {
 
     #if canImport(UIKit)
         public static func image(_ uiImage: UIImage) throws -> ExtractionSource {
-            guard let cgImage = uiImage.cgImage else {
-                // Try redrawing
+            // `cgImage` is the picture as stored; a photo taken in portrait is stored on its
+            // side, and its orientation stays behind on the UIImage.
+            guard let cgImage = uiImage.cgImage, uiImage.imageOrientation == .up else {
+                // Redraw, which applies the orientation and rasterises an image that has no bitmap.
                 let format = UIGraphicsImageRendererFormat.default()
                 format.scale = uiImage.scale
                 let renderer = UIGraphicsImageRenderer(size: uiImage.size, format: format)
@@ -110,7 +112,31 @@ enum CGImageLoader {
     /// The first frame — the whole of an image of one.
     static func cgImage(from data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        return uprightImage(from: source, at: 0)
+    }
+
+    /// Frame `index`, turned the way up its orientation tag says it is meant to be seen.
+    ///
+    /// A phone stores a portrait photo lying on its side and says so in the tag. Read as stored,
+    /// Vision still recognises the words, but every box is in the frame of the stored picture, so
+    /// the rows of a receipt stand in columns and come out as one line.
+    static func uprightImage(from source: CGImageSource, at index: Int) -> CGImage? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        if (2...8).contains(orientation), width > 0, height > 0 {
+            // ImageIO applies the tag only when it makes a "thumbnail"; this one is full size.
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+            ]
+            if let upright = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) {
+                return upright
+            }
+        }
+        return CGImageSourceCreateImageAtIndex(source, index, nil)
     }
 
     /// How many pictures the file holds: one for almost every image, one per page for a fax or a

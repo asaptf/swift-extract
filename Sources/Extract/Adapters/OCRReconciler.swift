@@ -119,19 +119,31 @@ enum OCRReconciler {
     ) -> [ExtractedDocument.Block] {
         var blocks = kept
         for cluster in clusters where !cluster.contains(where: { $0.passIndex == 0 }) {
-            guard let orphan = cluster.first, !orphan.text.isEmpty else { continue }
-            guard !blocks.contains(where: { $0.text == orphan.text }) else { continue }
+            guard let orphan = cluster.first(where: { !$0.text.isEmpty }) else { continue }
+            // What each of the later passes read here, once each, the first of them leading.
+            var readings: [String] = []
+            for line in cluster where !line.text.isEmpty && !readings.contains(line.text) {
+                readings.append(line.text)
+            }
             if let overlapping = overlappingIndex(of: orphan, in: blocks) {
-                if blocks[overlapping].alternatives.contains(orphan.text) { continue }
-                blocks[overlapping].alternatives.append(orphan.text)
+                let known = [blocks[overlapping].text] + blocks[overlapping].alternatives
+                let new = readings.filter { !known.contains($0) }
+                guard !new.isEmpty else { continue }
+                blocks[overlapping].alternatives += new
                 blocks[overlapping].agreement = OCRAgreement(
                     matchingPasses: min(blocks[overlapping].agreement.matchingPasses, 1),
                     observingPasses: observingCount)
                 continue
             }
+            // Without a box there is no telling a second printing from a second reading. With
+            // one there is: `10.00` read further down the page is another line of it.
+            if orphan.box == nil, blocks.contains(where: { $0.text == orphan.text }) { continue }
             var filled = orphan.block
             filled.text = orphan.text
-            filled.agreement = OCRAgreement(matchingPasses: 1, observingPasses: observingCount)
+            filled.agreement = OCRAgreement(
+                matchingPasses: cluster.filter { $0.text == orphan.text }.count,
+                observingPasses: observingCount)
+            filled.alternatives = Array(readings.dropFirst())
             blocks.append(filled)
         }
         return blocks

@@ -40,6 +40,8 @@ enum SourceIngester {
             }
         } catch let error as ExtractionError {
             throw error
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw ExtractionError.unreadableSource(underlying: error)
         }
@@ -103,8 +105,8 @@ enum SourceIngester {
     ///
     /// A fax, a scanner's multi-page TIFF and an animated GIF are several pictures in one file,
     /// and reading only the first handed back a document pages short with nothing to say so. A
-    /// frame is read as it is stored — never turned, like any picture — and one that yields no
-    /// text is absent from the page sources, as a blank PDF page is. A frame that cannot be
+    /// frame is read the way up its file says it is (EXIF orientation) and never turned beyond
+    /// that, like any picture, and one that yields no text is absent from the page sources, as a blank PDF page is. A frame that cannot be
     /// decoded fails the file rather than leaving a hole in it.
     private static func ingestImage(
         data: Data,
@@ -120,7 +122,8 @@ enum SourceIngester {
         var blocks: [ExtractedDocument.Block] = []
         var sources: [Int: PageTextSource] = [:]
         for index in 0..<count {
-            guard let frame = CGImageSourceCreateImageAtIndex(source, index, nil) else {
+            try IngestExecutor.checkCancellation()
+            guard let frame = CGImageLoader.uprightImage(from: source, at: index) else {
                 throw ExtractionError.unreadableSource(underlying: nil)
             }
             let read = try OCRAdapter.recognize(cgImage: frame, pageIndex: index, options: options, ocr: engines.ocr)

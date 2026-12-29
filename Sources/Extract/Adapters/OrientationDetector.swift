@@ -15,6 +15,9 @@ struct OrientationDecision: Equatable, Sendable {
     /// True when the order of the words along the page's lines settled a direction the scores
     /// left a coin toss; see ``OrientationDetector/choose(readings:)``.
     var settledByLineOrder = false
+    /// False for a page no probe read anything on. It is left as it is and says nothing about
+    /// the others: two blank backs must not outvote the one page that was sure.
+    var hasEvidence = true
 
     /// True when the axis is clear but the direction along it is not.
     var isAmbiguous: Bool { margin < OrientationDetector.decisiveMargin && !settledByLineOrder }
@@ -68,18 +71,21 @@ enum OrientationDetector {
     static func choose(scores: [Int: Double]) -> OrientationDecision {
         let identity = max(scores[0] ?? 0, 0)
         guard let best = scores.max(by: { $0.value < $1.value }), best.value > 0 else {
-            return OrientationDecision(rotation: 0, gain: 1, margin: .infinity)
+            return OrientationDecision(rotation: 0, gain: 1, margin: .infinity, hasEvidence: false)
         }
-        let opposite = scores[(best.key + 180) % 360] ?? 0
-        let margin = opposite > 0 ? best.value / opposite : Double.infinity
+        // Against the opposite of the turn that is taken, which is not always the best one.
+        func margin(of turn: Int) -> Double {
+            let opposite = scores[(turn + 180) % 360] ?? 0
+            return opposite > 0 ? max(scores[turn] ?? 0, 0) / opposite : .infinity
+        }
         if best.key == 0 {
-            return OrientationDecision(rotation: 0, gain: 1, margin: margin)
+            return OrientationDecision(rotation: 0, gain: 1, margin: margin(of: 0))
         }
         let gain = identity > 0 ? best.value / identity : Double.infinity
         if gain < decisiveGain {
-            return OrientationDecision(rotation: 0, gain: gain, margin: margin)
+            return OrientationDecision(rotation: 0, gain: gain, margin: margin(of: 0))
         }
-        return OrientationDecision(rotation: best.key, gain: gain, margin: margin)
+        return OrientationDecision(rotation: best.key, gain: gain, margin: margin(of: best.key))
     }
 
     /// Chooses a turn from what each probe read: by the scores, and — only where they leave the
@@ -135,7 +141,7 @@ enum OrientationDetector {
     /// because inventing agreement would hide exactly the case a caller needs to see.
     static func resolve(_ decisions: [Int: OrientationDecision]) -> [Int: OrientationDecision] {
         var votes: [Int: Int] = [:]
-        for decision in decisions.values where !decision.isAmbiguous {
+        for decision in decisions.values where !decision.isAmbiguous && decision.hasEvidence {
             votes[decision.rotation, default: 0] += 1
         }
         return decisions.mapValues { decision in
