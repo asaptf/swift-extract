@@ -61,14 +61,14 @@ public enum Grounding: String, Sendable, Equatable, CaseIterable {
 ///
 /// | Property | Convention |
 /// | --- | --- |
-/// | Origin | **Top-left** of the page (PDF media box) or image |
+/// | Origin | **Top-left** of the page (PDF media box) or image, the way up it is displayed |
 /// | X axis | Increases to the **right** |
 /// | Y axis | Increases **downward** |
 /// | Units | **Normalised** to the page/image size: `x`, `y`, `width`, `height` ∈ `[0, 1]` |
 /// | Page | ``pageIndex`` is **0-based**; each provenance refers to a **single** page |
 ///
 /// PDFKit’s native character bounds use a bottom-left origin in points; the PDF adapter
-/// flips and normalises them. Vision’s `boundingBox` is bottom-left normalised; the OCR
+/// flips and normalises them, and turns them by the page's `/Rotate`. Vision’s `boundingBox` is bottom-left normalised; the OCR
 /// adapter flips Y the same way. Callers can map a box to pixels as
 /// `(x * W, y * H, width * W, height * H)` with a top-left image origin.
 ///
@@ -465,7 +465,7 @@ enum FieldGrounding {
             }
 
         case .string:
-            if schema.format == "date-time" {
+            if schema.format == "date-time" || schema.format == "date" {
                 let outcome = dateGrounding(json: json, source: source)
                 fields.append(signal(path: path, outcome: outcome, source: source))
             } else if let string = json as? String {
@@ -864,15 +864,16 @@ enum FieldGrounding {
         if let number = json as? NSNumber {
             let string = number.stringValue
             result.append(string)
-            // Trailing-zero / two-decimal variants for money-like values.
+            // Trailing-zero / two-decimal variants for money-like values — the same number
+            // written another way, never one it rounds to: `12.5` is not evidence for `12.54`.
+            let posix = Locale(identifier: "en_US_POSIX")
+            let exact = Decimal(string: string, locale: posix)
             let doubleValue = number.doubleValue
-            if doubleValue == doubleValue.rounded(.towardZero) {
-                result.append(String(format: "%.0f", doubleValue))
-                result.append(String(format: "%.2f", doubleValue))
-            } else {
-                result.append(String(format: "%.2f", doubleValue))
-                result.append(String(format: "%.1f", doubleValue))
+            let isWhole = doubleValue == doubleValue.rounded(.towardZero)
+            let variants = (isWhole ? ["%.0f", "%.2f"] : ["%.2f", "%.1f"]).map {
+                String(format: $0, doubleValue)
             }
+            result += variants.filter { Decimal(string: $0, locale: posix) == exact }
         } else if let string = json as? String {
             result.append(string)
         }
@@ -881,7 +882,11 @@ enum FieldGrounding {
         return result.filter { seen.insert($0).inserted }
     }
 
-    /// Digits, decimal separators, and leading-minus signs for numeric containment.
+    /// The numbers of `text` in one comparable spelling, with a space between any two of them.
+    ///
+    /// `1,250.00`, `1 250.00` and `1'250.00` all become `1250.00`. The space is what keeps
+    /// `Quantity 12 units, reference 345` from being evidence for 12345: digits are joined only
+    /// across what groups the digits of one number, which for a gap means exactly three follow.
     ///
     /// Signs must participate: stripping them labels extracted `-12.5` as
     /// ``Grounding/normalized`` against source text `Total: 12.50`. Only a minus
@@ -889,23 +894,56 @@ enum FieldGrounding {
     /// the skeleton.
     private static func numericSkeleton(_ text: String, stats: ComputeStats? = nil) -> String {
         stats?.recordSkeleton()
-        var out = ""
         let scalars = Array(text.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        /// Digits since the last mark of any kind; a gap can only follow a group of up to three.
+        var groupLength = 0
+        /// Whether those digits are whole ones: `12.50 345` is two numbers.
+        var isWholePart = true
+
+        func isDigit(_ index: Int) -> Bool {
+            scalars.indices.contains(index) && (48...57).contains(scalars[index].value)
+        }
+        func endNumber() {
+            if let last = out.last, last != " " { out.append(" ") }
+            groupLength = 0
+            isWholePart = true
+        }
+
         var index = 0
         while index < scalars.count {
             let scalar = scalars[index]
-            if (48...57).contains(scalar.value) || scalar == "." || scalar == "," {
-                out.unicodeScalars.append(scalar)
-            } else if isMinusScalar(scalar),
-                index + 1 < scalars.count,
-                (48...57).contains(scalars[index + 1].value)
-            {
+            if isDigit(index) {
+                out.append(scalar)
+                groupLength += 1
+            } else if scalar == ".", isDigit(index + 1) {
+                out.append(scalar)
+                groupLength = 0
+                isWholePart = false
+            } else if scalar == ",", isDigit(index - 1), isDigit(index + 1) {
+                groupLength = 0
+                isWholePart = false
+            } else if isMinusScalar(scalar), isDigit(index + 1) {
                 // Normalise every Unicode minus to ASCII so skeletons compare equal.
+                endNumber()
                 out.append("-")
+            } else if isDigit(index - 1), isWholePart, groupLength <= 3, isGroupingGap(scalar),
+                isDigit(index + 1), isDigit(index + 2), isDigit(index + 3), !isDigit(index + 4)
+            {
+                groupLength = 0
+            } else {
+                endNumber()
             }
             index += 1
         }
-        return out.replacingOccurrences(of: ",", with: "")
+        if out.last == " " { out.removeLast() }
+        return String(out)
+    }
+
+    /// A space (of any width, but not a line break) or an apostrophe: what stands between the
+    /// thousands in `1 250` and `1'250`.
+    private static func isGroupingGap(_ scalar: UnicodeScalar) -> Bool {
+        scalar == "'" || scalar == "\u{2019}" || scalar.properties.generalCategory == .spaceSeparator
     }
 
     private static func isMinusScalar(_ scalar: UnicodeScalar) -> Bool {
