@@ -63,30 +63,88 @@ enum LenientDecoding {
             return dateMatchingClaimedISODay(date, raw: trimmed)
         }
 
-        var formats = [
-            "yyyy/MM/dd",
-            "MMM d, yyyy",
-            "MMMM d, yyyy",
-            "d MMM yyyy",
-            "d MMMM yyyy",
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd'T'HH:mm:ss",
-        ]
-        let monthFirst = ["MM/dd/yyyy", "M/d/yyyy", "MM-dd-yyyy"]
-        let dayFirst = ["dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"]
-        if locale.map(prefersDayBeforeMonth) == true {
-            formats.insert(contentsOf: dayFirst + monthFirst, at: 0)
-        } else {
-            formats.insert(contentsOf: monthFirst + dayFirst, at: 0)
+        // Written without an offset, so read as the day and time they say, in UTC. Always the
+        // Gregorian calendar, whatever the locale: ISO 8601 has no other.
+        let isoLocal = dateFormatter(locale: posix, calendar: Calendar(identifier: .gregorian))
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm"] {
+            isoLocal.dateFormat = format
+            if let date = isoLocal.date(from: trimmed) { return date }
         }
 
+        return parseHumanDate(trimmed, locale: locale)
+    }
+
+    private static let posix = Locale(identifier: "en_US_POSIX")
+
+    /// Years a document's date may fall in when it is unclear which calendar it is written in.
+    private static let plausibleYears = 1800...2200
+
+    /// `03/05/2024`, `March 5, 2024`, `5. März 2024`, in the order the locale writes them.
+    private static func parseHumanDate(_ string: String, locale: Locale?) -> Date? {
+        let named = ["MMM d, yyyy", "MMMM d, yyyy", "d MMM yyyy", "d MMMM yyyy", "d. MMM yyyy", "d. MMMM yyyy"]
+        let monthFirst = ["MM/dd/yyyy", "M/d/yyyy", "MM-dd-yyyy"]
+        let dayFirst = ["dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"]
+        let dotted = ["dd.MM.yyyy", "d.M.yyyy"]
+        let numeric =
+            (locale.map(prefersDayBeforeMonth) == true ? dayFirst + monthFirst : monthFirst + dayFirst) + dotted
+
+        let gregorian = Calendar(identifier: .gregorian)
+        // DateFormatter otherwise reads the year in the locale's own calendar: 2024 under `th_TH`
+        // is a Buddhist year, which is 1481.
+        let ownCalendar = locale?.calendar
+        let hasOtherCalendar = ownCalendar.map { $0.identifier != .gregorian } ?? false
+        // Not `year >= 100` alone: `yyyy` reads `24` as the year 24 and says nothing.
+        let years = hasOtherCalendar ? plausibleYears : 100...9999
+
+        let formatter = dateFormatter(locale: locale ?? posix, calendar: gregorian)
+        let formats = numeric + ["yyyy/MM/dd"] + named
+        if let date = firstDate(in: string, formats: formats, formatter: formatter, years: years) {
+            return date
+        }
+        // Documents name months in English far from English-speaking countries.
+        let english = dateFormatter(locale: posix, calendar: gregorian)
+        if locale != nil, let date = firstDate(in: string, formats: named, formatter: english, years: years) {
+            return date
+        }
+
+        if hasOtherCalendar, let ownCalendar {
+            // A year that makes no sense in ours may be the locale's own: 2567 in Thailand. Two
+            // digits could be either, so there they are not guessed at.
+            let own = dateFormatter(locale: locale ?? posix, calendar: ownCalendar)
+            return firstDate(in: string, formats: formats, formatter: own, years: plausibleYears)
+        }
+
+        // 1950…2049: invoices and birth dates both land in it.
+        let shortYear = { (format: String) in format.replacingOccurrences(of: "yyyy", with: "yy") }
+        for (shortFormatter, formats) in [(formatter, numeric + named), (english, named)] {
+            shortFormatter.twoDigitStartDate = Date(timeIntervalSince1970: -631_152_000)
+            if let date = firstDate(
+                in: string, formats: formats.map(shortYear), formatter: shortFormatter, years: 1950...2049)
+            {
+                return date
+            }
+        }
+        return nil
+    }
+
+    private static func dateFormatter(locale: Locale, calendar: Calendar) -> DateFormatter {
         let formatter = DateFormatter()
-        formatter.locale = locale ?? Locale(identifier: "en_US_POSIX")
+        formatter.locale = locale
+        formatter.calendar = calendar
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.isLenient = false
+        return formatter
+    }
+
+    /// The first format that reads `string` as a date in one of `years` (Gregorian).
+    private static func firstDate(
+        in string: String, formats: [String], formatter: DateFormatter, years: ClosedRange<Int>
+    ) -> Date? {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         for format in formats {
             formatter.dateFormat = format
-            if let date = formatter.date(from: trimmed) {
+            if let date = formatter.date(from: string), years.contains(gregorian.component(.year, from: date)) {
                 return date
             }
         }
@@ -95,7 +153,7 @@ enum LenientDecoding {
 
     /// Leading `yyyy-MM-dd` when the string is a bare date or an ISO-like
     /// timestamp (`T` / space separator after the day).
-    private static func leadingISODatePrefix(_ string: String) -> String? {
+    static func leadingISODatePrefix(_ string: String) -> String? {
         guard string.count >= 10 else { return nil }
         let prefix = String(string.prefix(10))
         guard isISODateOnlyShape(prefix) else { return nil }
@@ -108,19 +166,34 @@ enum LenientDecoding {
     }
 
     /// Reject an ISO parse that rolled the claimed calendar day (defense in depth).
+    ///
+    /// The day is the one the string names, so it is compared in the string's own offset:
+    /// `2024-03-05T23:30:00-05:00` is the 6th in UTC and still says the 5th.
     private static func dateMatchingClaimedISODay(_ date: Date, raw: String) -> Date? {
         guard let prefix = leadingISODatePrefix(raw) else { return date }
         let parts = prefix.split(separator: "-")
         guard let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
             return nil
         }
+        guard let zone = TimeZone(secondsFromGMT: secondsFromGMT(ofISOTimestamp: raw)) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        calendar.timeZone = zone
         let back = calendar.dateComponents([.year, .month, .day], from: date)
         guard back.year == year, back.month == month, back.day == day else {
             return nil
         }
         return date
+    }
+
+    /// The offset an ISO timestamp ends in (`+02:00`, `+0530`, `-05`), or 0 for `Z` and none.
+    private static func secondsFromGMT(ofISOTimestamp raw: String) -> Int {
+        let time = raw.dropFirst(10)
+        guard let signIndex = time.lastIndex(where: { $0 == "+" || $0 == "-" }) else { return 0 }
+        let digits = time[time.index(after: signIndex)...].filter { $0 != ":" }
+        guard digits.count == 2 || digits.count == 4,
+            let hours = Int(digits.prefix(2)), let minutes = Int("0" + digits.dropFirst(2))
+        else { return 0 }
+        return (hours * 3600 + minutes * 60) * (time[signIndex] == "-" ? -1 : 1)
     }
 
     /// `yyyy-MM-dd` shape check (exactly three numeric groups).
@@ -177,18 +250,11 @@ enum LenientDecoding {
             trimmed = trimmed.replacingOccurrences(of: minus, with: "-")
         }
 
-        // Parenthesised accounting negatives: strip one outer pair, force sign later.
+        // Parenthesised accounting negatives: strip the pair, force sign later.
         // Nested / unbalanced parentheses are rejected (not silently turned into a value).
-        let parenthesizedNegative =
-            trimmed.hasPrefix("(") && trimmed.hasSuffix(")") && trimmed.count >= 2
-        if parenthesizedNegative {
-            let inner = String(trimmed.dropFirst().dropLast())
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if inner.isEmpty || inner.contains("(") || inner.contains(")") {
-                return nil
-            }
-            trimmed = inner
-        }
+        guard let parentheses = resolveParentheses(trimmed) else { return nil }
+        trimmed = parentheses.body
+        let parenthesizedNegative = parentheses.isNegative
 
         // Trailing accounting sign (SAP / German invoice style): `"1,12 -"`, `"12-"`.
         // Peeled before digit cleaning so whitespace between the mantissa and the
@@ -203,31 +269,41 @@ enum LenientDecoding {
         }
 
         // Keep only ASCII digits and structural punctuation. Currency, letters,
-        // emoji, control chars, and non-ASCII digits are dropped. Non-ASCII digit
-        // scripts therefore cannot silently become a value (no ASCII digit left).
+        // emoji, control chars, and non-ASCII digits are dropped *around* the number.
+        // Between two digits they mean two numbers (`2 x 4.50`, `120 m2`, `12/2024`),
+        // and gluing those together is a value nobody wrote. Non-ASCII digit scripts
+        // cannot silently become a value (no ASCII digit left).
         //
-        // `e` / `E` immediately after a digit is scientific notation — never strip the
-        // letter and concatenate surrounding digits (`"1e10"` must not become `110`).
-        // A leading `E` in currency codes like `EUR 12` is not an exponent marker.
-        let allowedPunctuation = CharacterSet(charactersIn: ".,+-")
+        // `e` / `E` between digits is scientific notation — never strip the letter and
+        // concatenate surrounding digits (`"1e10"` must not become `110`). The `E` of
+        // `EUR 12` or `12.50EUR` is not an exponent marker.
         var cleaned = ""
+        var sawDigit = false
+        var numberEnded = false
         var sawScientificExponent = false
-        var lastKeptWasDigit = false
-        for scalar in trimmed.unicodeScalars {
-            if (48...57).contains(scalar.value) {
+        let scalars = Array(trimmed.unicodeScalars)
+        for (index, scalar) in scalars.enumerated() {
+            let previous = index > 0 ? scalars[index - 1] : nil
+            if isASCIIDigit(scalar) {
+                if numberEnded { return nil }
                 cleaned.unicodeScalars.append(scalar)
-                lastKeptWasDigit = true
-            } else if allowedPunctuation.contains(scalar) {
+                sawDigit = true
+            } else if scalar == "." || scalar == ",", !sawDigit, let previous,
+                previous.properties.isAlphabetic || previous == "/"
+            {
+                // The full stop of `Rs. 500` and `S/. 100`, which would make it 0.5.
+                continue
+            } else if scalar == "." || scalar == "," || scalar == "+" || scalar == "-" {
                 cleaned.unicodeScalars.append(scalar)
-                lastKeptWasDigit = false
-            } else if (scalar == "e" || scalar == "E") && lastKeptWasDigit {
+            } else if scalar == "e" || scalar == "E", let previous, isASCIIDigit(previous),
+                startsExponent(scalars[(index + 1)...])
+            {
                 sawScientificExponent = true
-                lastKeptWasDigit = false
-            } else {
-                lastKeptWasDigit = false
+            } else if sawDigit, !isInvisibleInNumber(scalar) {
+                numberEnded = true
             }
         }
-        guard cleaned.unicodeScalars.contains(where: { (48...57).contains($0.value) }) else {
+        guard sawDigit else {
             return nil
         }
 
@@ -274,6 +350,49 @@ enum LenientDecoding {
         return finiteDecimal(string: signed)
     }
 
+    private static func isASCIIDigit(_ scalar: UnicodeScalar) -> Bool {
+        (48...57).contains(scalar.value)
+    }
+
+    /// Whether what follows an `e` is an exponent: an optional sign, then a digit.
+    private static func startsExponent(_ rest: ArraySlice<UnicodeScalar>) -> Bool {
+        let body = rest.first == "+" || rest.first == "-" ? rest.dropFirst() : rest
+        return body.first.map(isASCIIDigit) ?? false
+    }
+
+    /// Characters that group the digits of one number: spaces, Swiss apostrophes, and the
+    /// invisible marks PDF text carries.
+    private static func isInvisibleInNumber(_ scalar: UnicodeScalar) -> Bool {
+        if scalar.properties.isWhitespace || scalar == "'" || scalar == "\u{2019}" { return true }
+        switch scalar.properties.generalCategory {
+        case .format, .control: return true
+        default: return false
+        }
+    }
+
+    /// Read what a pair of parentheses means: `(12.50)` and `(12.50) EUR` are negative, the
+    /// `(net)` of `12.50 (net)` is a remark. `nil` when they are unbalanced, nested, hold only
+    /// part of the digits, or come with a second sign outside.
+    private static func resolveParentheses(_ value: String) -> (body: String, isNegative: Bool)? {
+        guard value.contains("(") || value.contains(")") else { return (value, false) }
+        guard value.filter({ $0 == "(" }).count == 1, value.filter({ $0 == ")" }).count == 1,
+            let open = value.firstIndex(of: "("), let close = value.firstIndex(of: ")"), open < close
+        else { return nil }
+        let before = value[..<open]
+        let inner = value[value.index(after: open)..<close]
+        let after = value[value.index(after: close)...]
+        let outside = "\(before) \(after)"
+        switch (inner.contains(where: \.isNumber), outside.contains(where: \.isNumber)) {
+        case (true, false):
+            guard !outside.contains(where: { $0 == "-" || $0 == "+" }) else { return nil }
+            return ("\(before)\(inner)\(after)".trimmingCharacters(in: .whitespacesAndNewlines), true)
+        case (false, true):
+            return (outside.trimmingCharacters(in: .whitespacesAndNewlines), false)
+        default:
+            return nil
+        }
+    }
+
     /// Peel one trailing accounting sign from a decimal token.
     ///
     /// German / SAP-style amounts often print the sign after the digits
@@ -295,6 +414,10 @@ enum LenientDecoding {
         }
         let body = String(value[..<signIndex])
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // `CHF 100.-` and `5,-`: the dash stands for the cents that are not there.
+        if sign == "-", let mark = body.last, mark == "." || mark == ",", mark == value[..<signIndex].last {
+            return (String(body.dropLast()), nil)
+        }
         // A second trailing sign (possibly with spaces) is ambiguous — reject.
         if let prev = body.lastIndex(where: { !$0.isWhitespace }) {
             let prevChar = body[prev]
@@ -831,18 +954,34 @@ enum JSONFenceStripper {
                 return nil
             }
             attempts += 1
-            if let candidate = balancedContainer(in: text, from: start),
-                isValidJSON(candidate)
-            {
-                return candidate
+            let container = balancedContainer(in: text, from: start)
+            if let container, isValidJSON(container) {
+                return container
             }
             // On huge inputs, only the first opener is tried: either the document
             // embeds a complete value starting at the first `{`/`[`, or we give up
             // without walking every subsequent brace (quadratic hang).
             if huge { return nil }
-            searchStart = text.index(after: start)
+            if looksLikeJSON(in: text, from: start) {
+                // This *is* the answer, and it is broken. Its inside is not another answer:
+                // `{"total":100,"item":{"total":2}` cut short would come back as `{"total":2}`,
+                // a valid object with the wrong total. Only what stands after it may be.
+                guard let container else { return nil }
+                searchStart = text.index(start, offsetBy: container.count)
+            } else {
+                searchStart = text.index(after: start)
+            }
         }
         return nil
+    }
+
+    /// Whether the brace at `start` opens JSON rather than prose such as `{braces}`.
+    private static func looksLikeJSON(in text: String, from start: String.Index) -> Bool {
+        guard let next = text[text.index(after: start)...].first(where: { !$0.isWhitespace }) else {
+            return true
+        }
+        if text[start] == "{" { return next == "\"" }
+        return next == "{" || next == "[" || next == "\"" || next == "-" || (next.isASCII && next.isNumber)
     }
 
     private static func balancedContainer(
