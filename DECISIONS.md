@@ -567,7 +567,7 @@ and nothing in the result to say so.
   frame list would break every exhaustive `switch` over the enum; keeping frame 0 is the defect.
   So they throw for more than one frame and name `fileURL`, which reads them all.
 
-## Refuse rather than glue digits together (Unreleased)
+## Refuse rather than glue digits together (0.18.0)
 
 The lenient number parser kept the digits of a string and dropped the rest, which turned `120 m2`
 into 1202. A wrong amount that looks right is the worst thing this library can return, and a
@@ -584,7 +584,7 @@ refused one costs a repair attempt.
 - **A two-digit year is not guessed in a locale with another calendar.** `67` in Thailand is 1967
   or 2567, and nothing in the string says which.
 
-## Boxes are in the frame a person sees (Unreleased)
+## Boxes are in the frame a person sees (0.18.0)
 
 OCR rendered a page with its `/Rotate` applied and returned boxes in that frame; the text layer
 returned them in the frame the page is stored in, where the lines of a landscape page run down
@@ -592,7 +592,7 @@ the page and could not be put in order. Both now use the displayed frame, and a 
 orientation is applied before it is read for the same reason. An orientation tag is a statement
 by the file, not an inference, so this does not reopen "Orientation is measured, never inferred".
 
-## A page shown as a picture is not split (Unreleased)
+## A page shown as a picture is not split (0.18.0)
 
 Chunks of a `.page(text:images:)` source used to be sent without the images. Sending every image
 with every chunk would multiply the cost and let each chunk answer from the whole page; nothing
