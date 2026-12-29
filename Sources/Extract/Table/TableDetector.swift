@@ -849,7 +849,9 @@ public enum TableDetector {
     /// PDF/OCR often merges a bullet glyph with the cell (`"- Widget Pro"`). Remove that
     /// prefix when the marker is followed by whitespace and remaining content. Do **not**
     /// strip a lone `-` (nil/none) or a negative amount (`-12.50`) where the dash is
-    /// immediately followed by a non-space character.
+    /// immediately followed by a non-space character. A dash set apart from an amount
+    /// (`- 12.50`) is a minus too, and is put back on it: a bullet kept is untidy, a minus
+    /// lost is a wrong amount.
     private static func stripLeadingListMarker(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = t.first else { return t }
@@ -862,6 +864,9 @@ public enum TableDetector {
         let afterMarker = t.dropFirst()
         guard let next = afterMarker.first, next.isWhitespace else { return t }
         let stripped = String(afterMarker.drop(while: \.isWhitespace))
+        if first == "-" || first == "–" || first == "—", looksNumeric(stripped), !stripped.hasPrefix("-") {
+            return "-\(stripped)"
+        }
         return stripped.isEmpty ? t : stripped
     }
 

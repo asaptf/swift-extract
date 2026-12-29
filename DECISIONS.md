@@ -544,7 +544,8 @@ So the lines settle a direction, **only where the scores leave it a coin toss**:
 The same judgement is published per line as `PositionedBlock.lineOrientation`. A page is turned
 before it is read, so almost every line is `.upright`; a line that is not is one a caller laying
 text back over the page has to lay half a turn round — which is what happens to every line when
-orientation is switched off, and to every line of an image, which is never turned.
+orientation is switched off, and to every line of an image that lies on its side and does not
+say so in its EXIF orientation, since a picture is not probed.
 
 ## A file of several pictures is several pages (0.14.0)
 
@@ -552,10 +553,10 @@ A fax, a scanner's multi-page TIFF and an animated GIF hold several pictures, an
 read the first. The rest were not misread; they were absent — no text, no boxes, no page source,
 and nothing in the result to say so.
 
-- **Every frame is a page**, frame `n` page `n`, read as stored. There is no telling a scanned
+- **Every frame is a page**, frame `n` page `n`. There is no telling a scanned
   page from a frame of animation by looking at the file, and a frame read that should not have
-  been is visible in the result where a frame dropped is not. A picture is never turned, so
-  neither is a frame.
+  been is visible in the result where a frame dropped is not. A frame is read the way up its
+  orientation tag says, and never turned beyond that.
 - **What is not a frame.** Measured on macOS 27: a JPEG and a HEIC written with an ISO HDR gain
   map each report one image to ImageIO; the gain map is auxiliary data. A phone photo stays one
   page.
@@ -565,3 +566,29 @@ and nothing in the result to say so.
   and `image(url:)` decode to `.image(CGImage)`, one picture. A new `ExtractionSource` case for a
   frame list would break every exhaustive `switch` over the enum; keeping frame 0 is the defect.
   So they throw for more than one frame and name `fileURL`, which reads them all.
+
+## Refuse rather than glue digits together (Unreleased)
+
+The lenient number parser kept the digits of a string and dropped the rest, which turned `120 m2`
+into 1202. A wrong amount that looks right is the worst thing this library can return, and a
+refused one costs a repair attempt.
+
+- **Digits join only across what groups one number:** `.` and `,`, a space or an apostrophe before
+  exactly three digits, and the invisible marks PDF text carries. Anything else between two digits
+  means two numbers. The document's text is searched for evidence by the same rule.
+- **A two-digit year is not guessed in a locale with another calendar.** `67` in Thailand is 1967
+  or 2567, and nothing in the string says which.
+
+## Boxes are in the frame a person sees (Unreleased)
+
+OCR rendered a page with its `/Rotate` applied and returned boxes in that frame; the text layer
+returned them in the frame the page is stored in, where the lines of a landscape page run down
+the page and could not be put in order. Both now use the displayed frame, and a photo's EXIF
+orientation is applied before it is read for the same reason. An orientation tag is a statement
+by the file, not an inference, so this does not reopen "Orientation is measured, never inferred".
+
+## A page shown as a picture is not split (Unreleased)
+
+Chunks of a `.page(text:images:)` source used to be sent without the images. Sending every image
+with every chunk would multiply the cost and let each chunk answer from the whole page; nothing
+says which picture a piece of text belongs to. So the source goes out whole.

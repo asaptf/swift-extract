@@ -148,13 +148,16 @@ extension Extract {
     ///   - value: The amount under test (e.g. printed total).
     ///   - other: The amount to compare against (e.g. items + tax).
     ///   - tolerance: Maximum absolute difference still considered equal.
-    /// - Returns: `true` when `abs(value - other) <= tolerance`.
+    /// - Returns: `true` when `abs(value - other) <= tolerance`. `Decimal.nan` equals nothing.
     public static func isApproximatelyEqual(
         _ value: Decimal,
         to other: Decimal,
         tolerance: Decimal = defaultMoneyTolerance
     ) -> Bool {
+        // Decimal orders NaN below every number, so without this `nan` passes any check.
+        guard !value.isNaN, !other.isNaN, !tolerance.isNaN else { return false }
         var difference = value - other
+        guard !difference.isNaN else { return false }
         if difference < 0 {
             difference = -difference
         }

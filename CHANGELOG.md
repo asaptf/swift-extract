@@ -7,6 +7,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+An audit of the whole library, most of it about answers that came back wrong with nothing to say
+so: amounts and dates read as other amounts and dates, turned pages and photos read out of order,
+numbers changed by the merge of a long document. Four of the bugs crashed the app.
+
+### Fixed
+
+**Crashes**
+
+- **A stream that paused after a comma and a space crashed.** So did a model stuck on opening
+  brackets, a chunked document holding `9223372036854775807`, and `maxRetries: .max`.
+
+**Amounts and dates**
+
+- **Text around an amount no longer becomes part of it.** `Rs. 500` was read as 0.5 and `Fr. 100`
+  as 0.1, the full stop of the abbreviation taken for a decimal point. `120 m2` was 1202,
+  `2 x 4.50` was 24.5, `3 12.50` was 312.50 and `12/2024` was 122024, their digits run together. The
+  first two are now 500 and 100; digits that are not one number are refused, so the model is asked
+  again. A space joins digits only before a group of three, as in `1 250`.
+- **`CHF 100.-` and `5,-` are positive.** The dash stands for cents that are not there; it was
+  read as a minus.
+- **`(12.50` is refused and `(12.50) EUR` is negative.** Both were 12.50. `12.50EUR` was refused
+  and is 12.50.
+- **`03/05/24` is 2024.** It was the year 24. Two-digit years fall in 1950 to 2049.
+- **A date is read in the Gregorian calendar in every locale.** Under `th_TH`, `05/03/2024` was
+  1481, and Arabic, Persian and Japanese-calendar locales had the same fault. A year that makes
+  sense only in the locale's own calendar, such as 2567 in Thailand, is still read in it. A
+  two-digit year in such a locale could be either and is refused.
+- **More dates are read:** English month names under any locale, `5. März 2024`, timestamps without
+  seconds, and timestamps with an offset close to midnight, which were refused when their day in
+  UTC was another one.
+- **An answer cut short is an error.** `{"total":100,"item":{"total":2}` returned the inner object,
+  with a total of 2.
+
+**Pages and pictures**
+
+- **The text layer of a turned page is read in order.** A page with `/Rotate`, as landscape pages
+  usually have, was read in the frame it is stored in, and its lines came out as scrambled words.
+- **A photo is read the way up its file says it is.** A phone stores a portrait photo on its side
+  with an EXIF orientation. That was ignored, so the rows of a receipt could come out as one line.
+  It applies to image files, `ExtractionSource.image(data:)`, `image(url:)` and a `UIImage`. A
+  `CGImage` carries no orientation and is read as it is.
+- **Words keep their own boxes in scripts such as Devanagari,** where one character is several
+  UTF-16 units. They took their neighbours' and moved around the page.
+- **A chunk of a PDF reads line by line.** Every word was on a line of its own and OCR lines could
+  be out of order. Tables with cells of several words now reach their chunk too.
+- **A second OCR pass adds a line the first missed even when the same text is printed elsewhere,**
+  such as a repeated `10.00`. A line only later passes read keeps how many of them agreed and what
+  the others read.
+- **Blank pages no longer vote on which way up an unsure page is,** and a page read from its text
+  layer after OCR found nothing is no longer listed in `pageRotations`.
+
+**Long documents**
+
+- **The merge keeps numbers digit for digit.** An integer past 2^53 or a long decimal came out with
+  other last digits, and one number beyond `Decimal`, such as `1e200`, emptied the whole result.
+- **A nested field keeps its grounding,** so a worse value from a later chunk no longer replaces
+  it. A conflict that a better grounded value settles is no longer reported.
+
+**Streaming and the extraction loop**
+
+- **Streaming shows the page to the model.** `Extract.stream` left page images out of its first
+  request. It now sends them, and throws `cannotReadImages` for a model that cannot see.
+- **Cancelling stops the work.** A cancelled extraction went on asking the model for repairs, and
+  ingest read every remaining page. Both stop with `CancellationError`, ingest after the page it
+  is on.
+- **An empty stream throws `emptyModelResponse`,** as a plain extraction does.
+- **A dynamic extraction answered with `null` is repaired,** not returned.
+
+**Evidence**
+
+- **Only what is on the page counts.** `Page 1` was found in the headings this library adds, 12345
+  in `12 units, reference 345`, 12.54 in `12.5`, and 12.5 in `12.54`. An amount printed with a
+  decimal comma, `12,50`, is now evidence for 12.5 and no longer for 1250. More numbers are
+  therefore reported `reformatted`, and a number's box is no longer that of a longer number.
+- **A value that runs over a page break is found,** and a dynamic `date` field that was reformatted
+  is no longer reported absent.
+- **`isApproximatelyEqual` is false for `Decimal.nan`,** which equalled everything.
+- **A minus set apart from its amount in a table cell is kept.** `- 12.50` lost it as a bullet.
+- **MRZ:** an unknown birth year (`<<0315`) is no longer read as 2000. A passport without a personal
+  number may leave out its check digit. A timestamp is compared by the day it names. An impossible
+  date no longer agrees with an empty field.
+
+**`@Extractable`**
+
+- **A property with `didSet` or `willSet` is part of the schema.** It was skipped as if computed.
+- **A property named by a keyword, such as `` `default` ``, has its plain name in the schema.** The
+  backticks were part of the key, which no answer could match.
+
+### Changed
+
+- **Boxes of a `/Rotate` page's text layer are in the frame the page is displayed in,** as its OCR
+  boxes always were. Code that turned them itself should stop.
+- **Boxes of a photo with an EXIF orientation are in the upright picture,** not in the stored one.
+- **A source with page images is never split into chunks.** The chunks went out without their
+  pictures. If the text of such a page is too long for the model, send fewer pages at a time.
+
 ## [0.17.0] — 2026-12-05
 
 0.11.0 through 0.16.0 did not compile on Xcode 16.4, the oldest toolchain the package claims to

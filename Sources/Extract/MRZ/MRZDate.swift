@@ -108,8 +108,8 @@ enum MRZDateParser {
     }
 
     private static func digitValue(_ character: Character) -> Int? {
-        if character == "<" { return 0 }
-        return character.wholeNumberValue
+        // `<` is "not known" here, not zero: `<<0315` is a birthday without a year.
+        character.wholeNumberValue
     }
 
     private static func resolveYear(_ year2: Int, kind: Kind, referenceYear: Int) -> Int {

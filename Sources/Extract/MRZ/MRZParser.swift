@@ -203,11 +203,16 @@ public enum MRZParser {
             + substring(line2, 21, 28)
             + substring(line2, 28, 43)
 
+        // ICAO 9303 lets an issuer that leaves the personal number out leave its check digit out
+        // too: `<` there is as valid as `0`.
+        let optionalIsUnused = optionalCheck == "<" && optionalField.allSatisfy { $0 == "<" }
+
         let checks = MRZCheckResult(
             documentNumber: MRZCheckDigit.validates(documentNumberField, expected: documentNumberCheck),
             dateOfBirth: MRZCheckDigit.validates(dobField, expected: dobCheck),
             expiryDate: MRZCheckDigit.validates(expiryField, expected: expiryCheck),
-            optionalData: MRZCheckDigit.validates(optionalField, expected: optionalCheck),
+            optionalData: optionalIsUnused
+                || MRZCheckDigit.validates(optionalField, expected: optionalCheck),
             composite: MRZCheckDigit.validates(compositeRange, expected: compositeCheck)
         )
 

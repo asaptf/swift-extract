@@ -59,6 +59,11 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         var isOptional: Bool
         var guide: String?
         var baseTypeSyntax: TypeSyntax
+
+        /// The JSON key: ``name`` without the backticks a keyword is written in.
+        var key: String {
+            name.hasPrefix("`") ? String(name.dropFirst().dropLast()) : name
+        }
     }
 
     // MARK: - Parsing
@@ -83,7 +88,7 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
                 guard let pattern = binding.pattern.as(IdentifierPatternSyntax.self) else {
                     continue
                 }
-                if binding.accessorBlock != nil { continue }
+                if let accessors = binding.accessorBlock, !isObserved(accessors) { continue }
                 if varDecl.bindingSpecifier.tokenKind == .keyword(.let),
                     binding.initializer != nil
                 {
@@ -136,6 +141,15 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
             }
         }
         return result
+    }
+
+    /// Whether a property has only `willSet`/`didSet`, which observe stored state. Any other
+    /// accessor computes the value, and there is nothing to extract into.
+    private static func isObserved(_ block: AccessorBlockSyntax) -> Bool {
+        guard case .accessors(let accessors) = block.accessors else { return false }
+        return accessors.allSatisfy {
+            [.keyword(.willSet), .keyword(.didSet)].contains($0.accessorSpecifier.tokenKind)
+        }
     }
 
     private static func extractGuide(from attributes: AttributeListSyntax) -> String? {
@@ -360,11 +374,11 @@ public struct ExtractableMacro: MemberMacro, ExtensionMacro {
         var order: [String] = []
 
         for prop in properties {
-            order.append(prop.name)
+            order.append(prop.key)
             if !prop.isOptional {
-                required.append(prop.name)
+                required.append(prop.key)
             }
-            propertyEntries.append("\"\(prop.name)\": \(schemaExpression(for: prop))")
+            propertyEntries.append("\"\(prop.key)\": \(schemaExpression(for: prop))")
         }
 
         let propsLiteral: String

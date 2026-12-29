@@ -93,10 +93,23 @@ enum CompletedTokenJSON {
     }
 
     private struct Parser {
+        /// Structures nested deeper than this are treated as not written yet. A model stuck on
+        /// `[` would otherwise run the parser out of stack, taking the app with it.
+        static let maximumDepth = 128
+
         let text: String
         var index: String.Index
+        var depth = 0
+
+        init(text: String, index: String.Index) {
+            self.text = text
+            self.index = index
+        }
 
         mutating func parseValue(requireComplete: Bool) -> ParsedValue? {
+            guard depth < Self.maximumDepth else { return nil }
+            depth += 1
+            defer { depth -= 1 }
             skipWhitespace()
             guard index < text.endIndex else { return nil }
             let c = text[index]
@@ -154,7 +167,8 @@ enum CompletedTokenJSON {
                     break
                 }
 
-                guard text[index] == "\"" else { break }
+                // The buffer may end right here: `{"total":1, ` is a pause, not a mistake.
+                guard index < text.endIndex, text[index] == "\"" else { break }
                 guard let key = parseCompleteString() else { break }
                 skipWhitespace()
                 guard index < text.endIndex, text[index] == ":" else { break }

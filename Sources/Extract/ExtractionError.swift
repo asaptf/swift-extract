@@ -19,7 +19,6 @@ public enum ExtractionError: Error, Sendable, LocalizedError {
     /// ``ExtractionResult/invariantViolations``. Decode failures still throw.
     /// ``Extract/from`` always throws this case when invariants fail.
     case validationFailed(attempts: Int, lastError: Error, rawOutput: String)
-    /// Chunk merge could not produce a valid combined object.
     /// The model returned no text at all. `cap` is the response limit in force, because a cap
     /// spent on hidden reasoning is the usual reason there is nothing to read.
     case emptyModelResponse(cap: Int?)
@@ -27,6 +26,7 @@ public enum ExtractionError: Error, Sendable, LocalizedError {
     /// A page was to be read as a picture by a backend that cannot look at one.
     case cannotReadImages
 
+    /// Chunk merge could not produce a valid combined object.
     case mergeFailed(String)
     /// Internal / unexpected condition.
     case internalError(String)

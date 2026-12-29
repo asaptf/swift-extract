@@ -103,7 +103,8 @@ public enum Extract {
     /// When the document is split into multiple chunks, partial snapshots across chunks
     /// would be incoherent (the deterministic merge is what makes the value meaningful).
     /// Chunked runs therefore emit **no** ``ExtractionUpdate/partial(_:)`` updates —
-    /// only the terminal ``ExtractionUpdate/final(_:)``.
+    /// only the terminal ``ExtractionUpdate/final(_:)``. A source with page images is never
+    /// split, so it always streams.
     ///
     /// ## Repair retries
     ///
@@ -225,13 +226,16 @@ public enum Extract {
         var issues: [InvariantIssue]
     }
 
+    /// Throws only ``CancellationError``: a cancelled run is not a wrong answer to repair.
     private static func evaluateAttempt<T: Extractable>(
         raw: String,
         locale: Locale?
-    ) -> AttemptEvaluation<T> {
+    ) throws -> AttemptEvaluation<T> {
         let value: T
         do {
             value = try T.decodeExtractedWithoutInvariants(from: raw, locale: locale)
+        } catch let error as CancellationError {
+            throw error
         } catch {
             return .failed(error)
         }
@@ -247,6 +251,8 @@ public enum Extract {
                 return .failed(error)
             }
             return .rejected(value, error)
+        } catch let error as CancellationError {
+            throw error
         } catch {
             return .failed(error)
         }
@@ -326,10 +332,11 @@ public enum Extract {
             mode: options.tableDetection
         )
         let chunks = resolveChunks(document: document, options: options)
-        let sourceText = document.fullText
+        let sourceText = document.evidenceText
         if chunks.count == 1 {
+            // The document itself, not its one chunk: splitting drops the boxes.
             return try await extractSingle(
-                from: chunks[0],
+                from: document,
                 as: type,
                 using: session,
                 options: options,
@@ -400,7 +407,7 @@ public enum Extract {
                 modelRepairAttempts += 1
             }
             lastRaw = raw
-            switch evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
+            switch try evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
             case .accepted(let value):
                 return makeResult(
                     value: value,
@@ -449,7 +456,7 @@ public enum Extract {
     ) async throws -> (json: String, attempts: Int) {
         var lastError: Error = ExtractionError.internalError("no attempt")
         var lastRaw = ""
-        let maxAttempts = max(1, options.maxRetries + 1)
+        let maxAttempts = options.attemptLimit
         let settings = options.resolvedGeneration(session: session)
         var schema = T.extractionSchema
         if schema.type == .object {
@@ -518,7 +525,7 @@ public enum Extract {
         var lastError: Error = ExtractionError.internalError("no attempt")
         var lastRaw = ""
         var lastDecoded: LastDecodedValue<T>?
-        let maxAttempts = max(1, options.maxRetries + 1)
+        let maxAttempts = options.attemptLimit
         let settings = options.resolvedGeneration(session: session)
         let schema = T.extractionSchema
         // Schema-gate prompt injection; `tables` on the result stays unfiltered.
@@ -549,7 +556,7 @@ public enum Extract {
                 schema: schema
             )
             lastRaw = raw
-            switch evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
+            switch try evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
             case .accepted(let value):
                 return makeResult(
                     value: value,
@@ -603,7 +610,7 @@ public enum Extract {
             mode: options.tableDetection
         )
         let chunks = resolveChunks(document: document, options: options)
-        let sourceText = document.fullText
+        let sourceText = document.evidenceText
 
         // Chunked documents: partials across chunks are incoherent — merge is what
         // makes the value meaningful. Emit only `.final` via the existing path.
@@ -619,14 +626,13 @@ public enum Extract {
         }
 
         try await streamExtractSingle(
-            from: chunks[0],
+            from: document,
             as: type,
             using: session,
             options: options,
             chunksUsed: 1,
             sourceText: sourceText,
             tables: tables,
-            documentBlocks: document.blocks,
             continuation: continuation
         )
     }
@@ -639,13 +645,12 @@ public enum Extract {
         chunksUsed: Int,
         sourceText: String,
         tables: [ExtractedTable],
-        documentBlocks: [ExtractedDocument.Block],
         continuation: AsyncThrowingStream<ExtractionUpdate<T>, Error>.Continuation
     ) async throws {
         var lastError: Error = ExtractionError.internalError("no attempt")
         var lastRaw = ""
         var lastDecoded: LastDecodedValue<T>?
-        let maxAttempts = max(1, options.maxRetries + 1)
+        let maxAttempts = options.attemptLimit
         let settings = options.resolvedGeneration(session: session)
         let schema = T.extractionSchema
         let promptTables = tablesForPrompt(tables, schema: schema)
@@ -675,6 +680,7 @@ public enum Extract {
                 raw = try await streamFirstAttempt(
                     system: PromptBuilder.systemInstructions,
                     user: user,
+                    images: document.pageImages,
                     settings: settings,
                     schema: schema,
                     using: session,
@@ -692,7 +698,7 @@ public enum Extract {
                 )
             }
             lastRaw = raw
-            switch evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
+            switch try evaluateAttempt(raw: raw, locale: options.locale) as AttemptEvaluation<T> {
             case .accepted(let value):
                 let result = makeResult(
                     value: value,
@@ -700,7 +706,7 @@ public enum Extract {
                     raw: raw,
                     chunksUsed: chunksUsed,
                     sourceText: sourceText,
-                    blocks: documentBlocks,
+                    blocks: document.blocks,
                     tables: tables
                 )
                 continuation.yield(.final(result))
@@ -719,7 +725,7 @@ public enum Extract {
             attempts: maxAttempts,
             chunksUsed: chunksUsed,
             sourceText: sourceText,
-            blocks: documentBlocks,
+            blocks: document.blocks,
             tables: tables
         ) {
             continuation.yield(.final(reported))
@@ -738,6 +744,7 @@ public enum Extract {
     private static func streamFirstAttempt<T: Extractable>(
         system: String,
         user: String,
+        images: [PageImage],
         settings: GenerationSettings,
         schema: ExtractionSchema,
         using session: ExtractionSession,
@@ -746,9 +753,10 @@ public enum Extract {
     ) async throws -> String {
         var lastSnapshot: String?
         var lastText = ""
-        let textStream = session.streamGenerate(
+        let textStream = try session.streamGenerate(
             system: system,
             user: user,
+            images: images,
             settings: settings,
             schema: schema
         )
@@ -772,13 +780,19 @@ public enum Extract {
                 continuation.yield(.partial(partial))
             }
         }
-        return lastText
+        // A cancelled stream ends rather than throws, so what arrived may be half an answer.
+        try Task.checkCancellation()
+        return try ExtractionSession.nonEmpty(lastText, settings: settings)
     }
 
     private static func resolveChunks(
         document: ExtractedDocument,
         options: ExtractionOptions
     ) -> [ExtractedDocument] {
+        // A page given as a picture is read off the picture. Its text cannot be cut up without
+        // saying which piece of the picture goes with which piece of text, and the pieces used
+        // to go out with no picture at all.
+        guard document.pageImages.isEmpty else { return [document] }
         switch options.chunkingStrategy {
         case .none:
             return [document]
@@ -828,9 +842,18 @@ public enum Extract {
                     !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }
                 guard !cells.isEmpty else { return false }
-                return cells.allSatisfy { text.contains($0) }
+                return cells.allSatisfy { contains(cell: $0, in: text) }
             }
         }
+    }
+
+    /// Whether the chunk prints this cell. The detector puts a minus that stands apart back on
+    /// its amount, so `-12.50` in the table may be `- 12.50` on the page.
+    private static func contains(cell: String, in text: String) -> Bool {
+        if text.contains(cell) { return true }
+        guard cell.hasPrefix("-") else { return false }
+        let amount = cell.dropFirst()
+        return ["-", "–", "—"].contains { text.contains("\($0) \(amount)") }
     }
 }
 

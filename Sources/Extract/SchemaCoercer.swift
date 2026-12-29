@@ -121,6 +121,11 @@ enum SchemaCoercer {
         locale: Locale?,
         path: String
     ) throws -> String {
+        if format == "date", let string = json as? String,
+            let day = LenientDecoding.parseCalendarDay(string, locale: locale)
+        {
+            return isoDate(day)
+        }
         if let date = date(from: json, locale: locale) {
             return format == "date-time" ? isoDateTime(date) : isoDate(date)
         }

@@ -31,15 +31,49 @@ enum IngestExecutor {
     /// ingest deals in `CGImage` / `PDFPage`, which are not `Sendable`. That is sound here
     /// because ownership *transfers* — the calling task suspends until `body` returns, so
     /// exactly one thread touches those values at any moment.
+    ///
+    /// Throws ``CancellationError`` when the calling task is cancelled. The queue is not part of
+    /// the task, so `body` finds out by calling ``checkCancellation()`` between pages; the page
+    /// being read at that moment is finished first.
     static func run<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try Task.checkCancellation()
         let work = UnsafeTransfer(value: body)
-        let outcome: UnsafeTransfer<Result<T, Error>> = await withCheckedContinuation { continuation in
-            queue.addOperation {
-                continuation.resume(returning: UnsafeTransfer(value: Result { try work.value() }))
+        let flag = CancellationFlag()
+        let outcome: UnsafeTransfer<Result<T, Error>> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.addOperation {
+                    let result = Result {
+                        try $cancellation.withValue(flag) {
+                            try checkCancellation()
+                            return try work.value()
+                        }
+                    }
+                    continuation.resume(returning: UnsafeTransfer(value: result))
+                }
             }
+        } onCancel: {
+            flag.set()
         }
+        try Task.checkCancellation()
         return try outcome.value.get()
     }
+
+    @TaskLocal private static var cancellation: CancellationFlag?
+
+    /// Throws when the extraction this work belongs to was cancelled. Called from ingest code,
+    /// on the queue or off it.
+    static func checkCancellation() throws {
+        if Task.isCancelled || cancellation?.isSet == true { throw CancellationError() }
+    }
+}
+
+/// Carries a task's cancellation onto the ingest queue, which is not part of any task.
+private final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 
 /// Carries a non-`Sendable` value across a thread hop where ownership transfers.

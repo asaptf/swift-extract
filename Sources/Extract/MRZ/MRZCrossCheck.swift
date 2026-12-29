@@ -150,8 +150,9 @@ enum MRZCrossCheck {
     static func datesAgree(mrzDate: MRZDate, extracted: String) -> Bool {
         let trimmed = extracted.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            // Empty extracted vs filler-only MRZ date.
-            return mrzDate.date == nil || mrzDate.raw.allSatisfy({ $0 == "<" })
+            // Empty extracted vs filler-only MRZ date. An MRZ date that is printed but
+            // impossible (`900231`) is a misread, not an absence.
+            return mrzDate.raw.allSatisfy { $0 == "<" }
         }
 
         // Raw YYMMDD on the caller side.
@@ -179,7 +180,8 @@ enum MRZCrossCheck {
         // LenientDecoding rejects impossible `yyyy-MM-dd` days for bare dates
         // and full ISO timestamps before any rolling ISO formatter can invent
         // a different calendar day.
-        return LenientDecoding.parseDate(string, locale: Locale(identifier: "en_US_POSIX"))
+        // A timestamp is compared by the day it names, not by the day it falls on in UTC.
+        return LenientDecoding.parseCalendarDay(string, locale: Locale(identifier: "en_US_POSIX"))
     }
 
     static func sameUTCCalendarDay(_ lhs: Date, _ rhs: Date) -> Bool {

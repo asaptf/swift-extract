@@ -1,6 +1,9 @@
 import Foundation
 
 /// Strategy for documents that may exceed the model context window.
+///
+/// A source given with page images (``ExtractionSource/page(text:images:)``) is never split:
+/// there is no telling which part of the picture a piece of its text came from.
 public enum ChunkingStrategy: Sendable, Equatable {
     /// Split large documents into chunks, extract each, then merge deterministically.
     case automatic
@@ -67,7 +70,7 @@ public struct ExtractionOptions: Sendable, Equatable {
     /// Minimum ``TextLayerQuality/score(_:)`` to keep a text layer under ``TextLayerPolicy/auto``.
     /// Default `0.85`.
     public var textLayerQualityThreshold: Double
-    /// Rasterisation resolution for OCR, in DPI. Default `300`, clamped to `72...400`.
+    /// Rasterisation resolution for OCR, in DPI. Default `300`, clamped to `72...1200`.
     public var rasterDPI: Double
     /// Detect scan orientation (0/90 axis, then 180° via character order) when OCR runs.
     /// `/Rotate` is always honoured. Default `true`.
@@ -111,6 +114,11 @@ public struct ExtractionOptions: Sendable, Equatable {
     /// generate until the request times out, and on an unattended machine that is a queue
     /// wedged behind one document. `nil` leaves the backend's own default in place.
     public var maximumResponseTokens: Int?
+
+    /// How many times the model may be asked: the first attempt and every retry.
+    var attemptLimit: Int {
+        max(0, min(maxRetries, Int.max - 1)) + 1
+    }
 
     public init(
         maxRetries: Int = 2,

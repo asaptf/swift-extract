@@ -69,6 +69,68 @@ final class ExtractableMacroTests: XCTestCase {
         )
     }
 
+    func testObservedAndKeywordNamedProperties() {
+        assertMacroExpansion(
+            """
+            @Extractable
+            struct Item {
+                var total: Int { didSet { log() } }
+                var doubled: Int { total * 2 }
+                let `default`: Bool
+            }
+            """,
+            expandedSource: """
+                struct Item {
+                    var total: Int { didSet { log() } }
+                    var doubled: Int { total * 2 }
+                    let `default`: Bool
+
+                    public enum CodingKeys: String, CodingKey {
+                        case total
+                        case `default`
+                    }
+
+                    public nonisolated static var extractionSchema: ExtractionSchema {
+                        .object(
+                            title: "Item",
+                            properties: [
+                                "total": .integer(),
+                                "default": .boolean()
+                            ],
+                            required: ["total", "default"],
+                            propertyOrder: ["total", "default"]
+                        )
+                    }
+
+                    public struct Partial: Decodable, Sendable {
+                        public let total: Int?
+                        public let `default`: Bool?
+
+                        public init(from decoder: Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.total = try container.decodeIfPresent(Int.self, forKey: .total)
+                            self.`default` = try container.decodeLenientBoolIfPresent(forKey: .`default`)
+                        }
+                    }
+                }
+
+                extension Item: Extractable, Codable, Sendable {
+                    public init(from decoder: Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.total = try container.decode(Int.self, forKey: .total)
+                        self.`default` = try container.decodeLenientBool(forKey: .`default`)
+                    }
+                    public func encode(to encoder: Encoder) throws {
+                        var container = encoder.container(keyedBy: CodingKeys.self)
+                        try container.encode(self.total, forKey: .total)
+                        try container.encode(self.`default`, forKey: .`default`)
+                    }
+                }
+                """,
+            macros: macros
+        )
+    }
+
     func testGuideOptionalDateDecimalURL() {
         assertMacroExpansion(
             """

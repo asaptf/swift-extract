@@ -363,6 +363,7 @@ options.chunkingStrategy = .fixed(characterBudget: 2_000)
 
 let result = try await Extract.detailed(
     from: .text(hugeTranscript),
+    as: Report.self,   // your @Extractable type
     using: session,
     options: options
 )

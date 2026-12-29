@@ -145,7 +145,7 @@ Further reading:
 
 ```swift
 // traits: ["CoreML"]
-let coreML = CoreMLLanguageModel(url: modelURL)
+let coreML = try await CoreMLLanguageModel(url: modelURL)
 
 // traits: ["Llama"]
 let llama = LlamaLanguageModel(modelPath: "/path/to/model.gguf")
@@ -178,7 +178,7 @@ let session = ExtractionSession(model: model, temperature: 0)
 // Per-call override
 var options = ExtractionOptions()
 options.temperature = 0.2
-try await Extract.from(source, using: session, options: options)
+let receipt: Receipt = try await Extract.from(source, using: session, options: options)
 
 // nil options.temperature → session.temperature
 ```
