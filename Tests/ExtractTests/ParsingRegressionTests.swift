@@ -14,6 +14,11 @@ private struct ObservedItem {
     let `default`: Bool
 }
 
+@Extractable
+private struct DatedItem {
+    let day: Date
+}
+
 @Suite("Dates, amounts and truncated JSON: regressions")
 struct ParsingRegressionTests {
     private func date(_ string: String, _ locale: String? = nil) -> String? {
@@ -32,6 +37,7 @@ struct ParsingRegressionTests {
         #expect(date("15.03.24", "de_DE") == "2024-03-15T00:00:00Z")
         #expect(date("03/05/85") == "1985-03-05T00:00:00Z")
         #expect(date("5 Mar 24", "de_DE") == "2024-03-05T00:00:00Z")
+        #expect(date("03/05/24 10:00") == nil)
         // In Thailand 67 is as likely to be 2567, which is 2024.
         #expect(date("05/03/67", "th_TH") == nil)
     }
@@ -44,6 +50,27 @@ struct ParsingRegressionTests {
         #expect(date("05/03/2024", "th_TH") == "2024-03-05T00:00:00Z")
         // A year that only makes sense in the locale's own calendar is still read in it.
         #expect(date("05/03/2567", "th_TH") == "2024-03-05T00:00:00Z")
+    }
+
+    @Test("a typed field refuses the date its locale makes ambiguous")
+    func typedDateUsesLocale() throws {
+        let thai = Locale(identifier: "th_TH")
+        #expect(throws: (any Error).self) {
+            try DatedItem.decodeExtracted(from: #"{"day":"05/03/67"}"#, locale: thai)
+        }
+        let item = try DatedItem.decodeExtracted(from: #"{"day":"05/03/2567"}"#, locale: thai)
+        #expect(ISO8601DateFormatter().string(from: item.day) == "2024-03-05T00:00:00Z")
+    }
+
+    @Test("a dynamic date is the day the timestamp names")
+    func dynamicDateKeepsItsDay() throws {
+        let text = "2024-03-05T00:30:00+02:00"
+        #expect(
+            try SchemaCoercer.coerce(text, schema: .string(format: "date"), locale: nil, path: "")
+                == .string("2024-03-05"))
+        #expect(
+            try SchemaCoercer.coerce(text, schema: .string(format: "date-time"), locale: nil, path: "")
+                == .string("2024-03-04T22:30:00Z"))
     }
 
     @Test("an English month name is read whatever the locale")
@@ -69,6 +96,11 @@ struct ParsingRegressionTests {
         #expect(decimal("Fr. 100") == 100)
         #expect(decimal("kr. 1.250,50", "da_DK") == Decimal(string: "1250.5"))
         #expect(decimal("S/. 100") == 100)
+        #expect(decimal("Rs.500") == 500)
+        #expect(decimal("Rs.1,250.00") == 1250)
+        #expect(decimal("Rs.50") == nil)
+        #expect(decimal("USD.50") == Decimal(string: "0.5"))
+        #expect(decimal("EUR,50", "de_DE") == Decimal(string: "0.5"))
         #expect(decimal("$.50") == Decimal(string: "0.5"))
         #expect(decimal(".50") == Decimal(string: "0.5"))
     }
@@ -77,6 +109,11 @@ struct ParsingRegressionTests {
     func dashForCents() {
         #expect(decimal("CHF 100.-") == 100)
         #expect(decimal("5,-") == 5)
+        #expect(decimal("EUR 1.250,-") == 1250)
+        #expect(decimal("1,250.-") == 1250)
+        #expect(decimal("CHF 1'250.-") == 1250)
+        #expect(decimal("12.50.-") == nil)
+        #expect(decimal("100.-", "de_DE") == 100)
         #expect(decimal("12,50-") == Decimal(string: "-12.5"))
         #expect(decimal("12-") == -12)
     }

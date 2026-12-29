@@ -180,11 +180,8 @@ enum MRZCrossCheck {
         // LenientDecoding rejects impossible `yyyy-MM-dd` days for bare dates
         // and full ISO timestamps before any rolling ISO formatter can invent
         // a different calendar day.
-        guard let instant = LenientDecoding.parseDate(string, locale: Locale(identifier: "en_US_POSIX"))
-        else { return nil }
         // A timestamp is compared by the day it names, not by the day it falls on in UTC.
-        guard let day = LenientDecoding.leadingISODatePrefix(string) else { return instant }
-        return LenientDecoding.parseDate(day, locale: nil)
+        return LenientDecoding.parseCalendarDay(string, locale: Locale(identifier: "en_US_POSIX"))
     }
 
     static func sameUTCCalendarDay(_ lhs: Date, _ rhs: Date) -> Bool {

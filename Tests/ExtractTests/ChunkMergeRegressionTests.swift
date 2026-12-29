@@ -46,6 +46,15 @@ struct ChunkMergeRegressionTests {
         #expect(merged.conflicts.isEmpty)
     }
 
+    @Test("a clash of shapes stays reported when a better grounded scalar wins")
+    func shapeClashSurvives() throws {
+        let merged = ChunkJSONMerger.merge(
+            partialJSONObjects: [#"{"total":111}"#, #"{"total":{"value":222}}"#, #"{"total":333}"#],
+            fullDocumentText: "Total 333")
+        #expect(merged.json == #"{"total":333}"#)
+        #expect(try #require(merged.conflicts.first).values == ["111", #"{"value":222}"#, "333"])
+    }
+
     @Test("a rounded number is not evidence for the number it was rounded from")
     func roundingIsNotEvidence() {
         let merged = ChunkJSONMerger.merge(

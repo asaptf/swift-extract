@@ -85,6 +85,9 @@ struct EvidenceRegressionTests {
             ]).first)
         #expect(table.text(row: 0, column: 1) == "-12.50")
         #expect(table.text(row: 1, column: 1) == "-13.50")
+        // The page prints the minus apart, and the table still goes with the chunk that has it.
+        let chunk = ExtractedDocument(text: "1 - 12.50\n2 - 13.50")
+        #expect(Extract.assignTablesToChunks([table], chunks: [chunk]) == [[table]])
     }
 
     @Test("an amount that is not a number equals nothing")

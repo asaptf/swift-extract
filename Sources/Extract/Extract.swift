@@ -842,9 +842,18 @@ public enum Extract {
                     !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }
                 guard !cells.isEmpty else { return false }
-                return cells.allSatisfy { text.contains($0) }
+                return cells.allSatisfy { contains(cell: $0, in: text) }
             }
         }
+    }
+
+    /// Whether the chunk prints this cell. The detector puts a minus that stands apart back on
+    /// its amount, so `-12.50` in the table may be `- 12.50` on the page.
+    private static func contains(cell: String, in text: String) -> Bool {
+        if text.contains(cell) { return true }
+        guard cell.hasPrefix("-") else { return false }
+        let amount = cell.dropFirst()
+        return ["-", "–", "—"].contains { text.contains("\($0) \(amount)") }
     }
 }
 

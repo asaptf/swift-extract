@@ -229,7 +229,15 @@ enum ChunkJSONMerger {
             // Better grounded candidate wins; not a genuine conflict — and it settles whatever
             // the worse grounded candidates before it disagreed about.
             scalarRanks[path] = rightRank
-            conflicts.removeAll { $0.path == path }
+            // One about its shape, an object where this is a scalar, is not settled by grounding.
+            let isAboutShape = conflicts.contains { conflict in
+                conflict.path == path && conflict.values.contains { $0.hasPrefix("{") || $0.hasPrefix("[") }
+            }
+            if isAboutShape {
+                recordConflict(path: path, left: left, right: right, conflicts: &conflicts)
+            } else {
+                conflicts.removeAll { $0.path == path }
+            }
             return right
         }
 

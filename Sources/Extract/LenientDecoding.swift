@@ -64,14 +64,28 @@ enum LenientDecoding {
         }
 
         // Written without an offset, so read as the day and time they say, in UTC. Always the
-        // Gregorian calendar, whatever the locale: ISO 8601 has no other.
-        let isoLocal = dateFormatter(locale: posix, calendar: Calendar(identifier: .gregorian))
-        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm"] {
-            isoLocal.dateFormat = format
-            if let date = isoLocal.date(from: trimmed) { return date }
+        // Gregorian calendar, whatever the locale: ISO 8601 has no other. The prefix is checked
+        // here because DateFormatter is not strict about it: it reads `03/05/24 10:00` with
+        // these formats, as the year 3.
+        if leadingISODatePrefix(trimmed) != nil {
+            let isoLocal = dateFormatter(locale: posix, calendar: Calendar(identifier: .gregorian))
+            for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm"] {
+                isoLocal.dateFormat = format
+                if let date = isoLocal.date(from: trimmed) { return date }
+            }
+            return nil
         }
 
         return parseHumanDate(trimmed, locale: locale)
+    }
+
+    /// Midnight UTC of the day `string` names. A timestamp names the day in its own offset:
+    /// `2024-03-05T00:30:00+02:00` says the 5th, though it is still the 4th in UTC.
+    static func parseCalendarDay(_ string: String, locale: Locale?) -> Date? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let instant = parseDate(trimmed, locale: locale) else { return nil }
+        guard let day = leadingISODatePrefix(trimmed) else { return instant }
+        return parseStrictGregorianDateOnly(day)
     }
 
     private static let posix = Locale(identifier: "en_US_POSIX")
@@ -153,7 +167,7 @@ enum LenientDecoding {
 
     /// Leading `yyyy-MM-dd` when the string is a bare date or an ISO-like
     /// timestamp (`T` / space separator after the day).
-    static func leadingISODatePrefix(_ string: String) -> String? {
+    private static func leadingISODatePrefix(_ string: String) -> String? {
         guard string.count >= 10 else { return nil }
         let prefix = String(string.prefix(10))
         guard isISODateOnlyShape(prefix) else { return nil }
@@ -291,8 +305,13 @@ enum LenientDecoding {
             } else if scalar == "." || scalar == ",", !sawDigit, let previous,
                 previous.properties.isAlphabetic || previous == "/"
             {
-                // The full stop of `Rs. 500` and `S/. 100`, which would make it 0.5.
-                continue
+                // The full stop of `Rs. 500` and `S/. 100`, which would make it 0.5 — unless it
+                // is the decimal point of `USD.50`.
+                switch readsAsFraction(scalars[(index + 1)...], after: scalars[..<index]) {
+                case true?: cleaned.unicodeScalars.append(scalar)
+                case false?: continue
+                case nil: return nil
+                }
             } else if scalar == "." || scalar == "," || scalar == "+" || scalar == "-" {
                 cleaned.unicodeScalars.append(scalar)
             } else if scalar == "e" || scalar == "E", let previous, isASCIIDigit(previous),
@@ -352,6 +371,19 @@ enum LenientDecoding {
 
     private static func isASCIIDigit(_ scalar: UnicodeScalar) -> Bool {
         (48...57).contains(scalar.value)
+    }
+
+    /// Whether a mark between a word and `rest` is a decimal separator. `USD.50` is half a dollar,
+    /// `Rs.500` and `Rs. 5` are whole amounts, and `Rs.50` could be either: `nil`.
+    private static func readsAsFraction(
+        _ rest: ArraySlice<UnicodeScalar>, after word: ArraySlice<UnicodeScalar>
+    ) -> Bool? {
+        let digits = rest.prefix(while: isASCIIDigit)
+        guard (1...2).contains(digits.count), !rest.dropFirst(digits.count).contains(where: isASCIIDigit)
+        else { return false }
+        let letters = word.reversed().prefix { $0.properties.isAlphabetic }
+        let isCurrencyCode = letters.count == 3 && letters.allSatisfy { ("A"..."Z").contains($0) }
+        return isCurrencyCode ? true : nil
     }
 
     /// Whether the digit at `index` belongs to the number before it. Across a gap it does only
@@ -431,7 +463,7 @@ enum LenientDecoding {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // `CHF 100.-` and `5,-`: the dash stands for the cents that are not there.
         if sign == "-", let mark = body.last, mark == "." || mark == ",", mark == value[..<signIndex].last {
-            return (String(body.dropLast()), nil)
+            return wholeAmount(String(body.dropLast())).map { ($0, nil) }
         }
         // A second trailing sign (possibly with spaces) is ambiguous — reject.
         if let prev = body.lastIndex(where: { !$0.isWhitespace }) {
@@ -448,6 +480,22 @@ enum LenientDecoding {
             }
         }
         return (body, sign)
+    }
+
+    /// `1.250` of `1.250,-` with its marks taken out. The decimal separator has just been seen, so
+    /// any mark left between digits is grouping whatever the locale, and must stand before
+    /// exactly three of them.
+    private static func wholeAmount(_ value: String) -> String? {
+        let scalars = Array(value.unicodeScalars)
+        var result = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            if scalar == "." || scalar == ",", index > 0, isASCIIDigit(scalars[index - 1]) {
+                guard scalars[(index + 1)...].prefix(while: isASCIIDigit).count == 3 else { return nil }
+                continue
+            }
+            result.append(scalar)
+        }
+        return String(result)
     }
 
     /// Maximum absolute decimal exponent accepted for scientific strings.
@@ -780,6 +828,9 @@ extension KeyedDecodingContainer {
     }
 
     public func decodeLenientDate(forKey key: Key, locale: Locale? = nil) throws -> Date {
+        // The decoder knows the locale even when the caller does not pass it. Reading the string
+        // again without one would accept what the locale made ambiguous.
+        let locale = locale ?? (try? superDecoder(forKey: key))?.userInfo[.swiftExtractLocale] as? Locale
         if let date = try? decode(Date.self, forKey: key) {
             // JSONDecoder with default strategy won't parse human dates;
             // try Double epoch first via single-value re-decode path below.
